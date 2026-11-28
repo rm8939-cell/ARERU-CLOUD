@@ -2893,6 +2893,8 @@ def apply_display_ranks(races: list, by_venue: bool = False) -> list:
                 r['BUY根拠'] = build_buy_rationale(r)
             if not r.get('AIリスク'):
                 r['AIリスク'] = build_ai_risks(r, limit=3)
+            from ev_analysis import apply_recovery_bet_policy
+            apply_recovery_bet_policy(r)
         except Exception as e:
             print(f'[rank] ticket rebuild skip: {e}', flush=True)
     _stamp_buy_display(out)

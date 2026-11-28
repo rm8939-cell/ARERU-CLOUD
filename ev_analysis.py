@@ -1293,8 +1293,75 @@ def tighten_buy_selection(races: list, by_venue: bool = False) -> list:
                 r.update(buy)
             else:
                 r.update(skip)
+            apply_recovery_bet_policy(r)
 
     return races
+
+
+_EXOTIC_JUDGE_COLS = ('ワイド判定', '馬連判定', '馬単判定', '三連複判定', '三連単判定')
+_EXOTIC_KINDS = ('ワイド', '馬連', '馬単', '三連複', '三連単')
+_SKIP_BET = {
+    '一覧判定': '見送り', '一覧判定トーン': 'skip',
+    '投資判定': '見送り', '投資判定アイコン': '🔴', '投資判定トーン': 'skip',
+    '投資判定表示': '見送り',
+}
+
+
+def _record_source(record: dict) -> str:
+    src = str(record.get('source') or '').strip().lower()
+    if src in ('jra', 'nar'):
+        return src
+    try:
+        from areru_engine import source_from_race_id
+        src = str(source_from_race_id(record.get('race_id', '')) or '').lower()
+    except Exception:
+        src = ''
+    return src if src in ('jra', 'nar') else ''
+
+
+def apply_recovery_bet_policy(record: dict) -> dict:
+    """地方のワイド複数点と地方本命買いは見送り。中央の買いは本命単勝1点。
+
+    11月の損失の大半が地方ワイド4点だったため、買う判定から外す。
+    """
+    if not isinstance(record, dict):
+        return record
+    src = _record_source(record)
+    if src == 'nar':
+        record.update(_SKIP_BET)
+        for col in _EXOTIC_JUDGE_COLS:
+            record[col] = '見送り'
+        record['推奨券種'] = '見送り'
+        record['買い方軸'] = ''
+        record['推奨馬券一覧'] = []
+        return record
+    if src != 'jra':
+        return record
+    for col in _EXOTIC_JUDGE_COLS:
+        if str(record.get(col) or '').strip() == '買い候補':
+            record[col] = '見送り'
+    cur = str(record.get('推奨券種') or '').strip()
+    if str(record.get('投資判定') or '').startswith('買い'):
+        record['推奨券種'] = '単勝'
+        record['買い方軸'] = '単勝'
+        ban = record.get('本命馬番表示') or record.get('本命馬番') or ''
+        record['推奨馬券一覧'] = [{
+            '券種': '単勝',
+            '馬番表示': str(ban),
+            '馬名': record.get('本命') or '',
+            '点数': 1,
+            '説明': '中央の本命単勝1点',
+        }]
+    elif cur in _EXOTIC_KINDS:
+        record['推奨券種'] = '見送り'
+        record['買い方軸'] = ''
+        listed = record.get('推奨馬券一覧')
+        if isinstance(listed, list):
+            record['推奨馬券一覧'] = [
+                t for t in listed
+                if isinstance(t, dict) and str(t.get('券種') or '') not in _EXOTIC_KINDS
+            ]
+    return record
 
 
 # CSVへ永続化する表示確定カラム（相対ランク上書きを防ぐ）
@@ -1311,6 +1378,8 @@ _FINALIZE_PERSIST_COLS = (
     '近走指数順位',
     'BUY品質判定', 'BUY品質理由', 'BUY品質スコア',
     'S降格', 'S降格理由',
+    '推奨券種', '買い方軸',
+    'ワイド判定', '馬連判定', '馬単判定', '三連複判定', '三連単判定',
 )
 
 
