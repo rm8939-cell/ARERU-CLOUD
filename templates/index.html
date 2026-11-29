@@ -1240,6 +1240,23 @@ body.app-race .ra-axis-x{margin:4px 0 0;text-align:center;font-size:11px;font-we
 body.app-race .ra-bar{flex:1 1 auto;height:8px;background:#E8EEF0;border-radius:99px;overflow:hidden;min-width:0}
 body.app-race .ra-bar i{display:block;height:100%;background:#0B7A45;border-radius:99px}
 body.app-race .fx-races.is-open .fx-race.rb:not(.is-on){display:none}
+body.app-race .fx-racelist{display:flex;flex-direction:column;gap:8px;padding:4px 0 28px}
+body.app-race .fx-rlist-head{display:flex;align-items:baseline;justify-content:space-between;padding:12px 14px;background:#0B7A45;border-radius:12px;margin-bottom:2px}
+body.app-race .fx-rlist-head b{font-size:20px;font-weight:900;color:#fff;letter-spacing:.04em}
+body.app-race .fx-rlist-head span{font-size:13px;font-weight:800;color:#fff}
+body.app-race .fx-rrow{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;text-align:left;background:#fff;border:1px solid #E3E8EE;border-radius:12px;padding:12px 12px;box-shadow:none;color:#10233F;cursor:pointer}
+body.app-race .fx-rrow:active{background:#F4F7FA}
+body.app-race .fx-rno{display:flex;align-items:baseline;justify-content:center;background:#0B7A45;color:#fff;border-radius:8px;min-height:52px;font-size:26px;font-weight:900;line-height:1;letter-spacing:-.03em}
+body.app-race .fx-rno small{font-size:13px;font-weight:800;margin-left:1px}
+body.app-race .fx-rbody{min-width:0;display:flex;flex-direction:column;gap:3px}
+body.app-race .fx-rbody b{font-size:16px;font-weight:850;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.app-race .fx-rbody small{font-size:12px;font-weight:650;color:#5E6B7A;line-height:1.35}
+body.app-race .fx-rbuy{display:inline-flex;align-items:center;justify-content:center;min-width:64px;min-height:36px;padding:0 10px;border-radius:8px;background:#EEF1F4;color:#6B7785;font-size:14px;font-weight:900}
+body.app-race .fx-rrow.is-buy .fx-rbuy{background:#0B7A45;color:#fff}
+body.app-race:not(.race-open) .fx-id,
+body.app-race:not(.race-open) .fx-rnose{display:none !important}
+body.app-race.race-open .fx-racelist{display:none !important}
+body.app-race .fx-backlist{flex:0 0 auto;min-width:44px;background:#0B7A45 !important;color:#fff !important;border-color:#0B7A45 !important}
 body.app-race .ra-duo{display:flex;flex-direction:column;gap:12px}
 @media (max-width:899px){
   body.app-race:not(.picker) .fx-here,body.app-race:not(.picker) .fx-id,body.app-race:not(.picker) .fx-morebtn{display:none !important}
@@ -1447,6 +1464,15 @@ body.app-race .fx-stick .fx-rnose button.is-on{
 }
 body.app-race .fx-stick .fx-rnose button:disabled{opacity:.35;cursor:default}
 body.app-race .fx-races{padding-top:8px}
+body.app-race:not(.race-open) .fx-stick .fx-id,
+body.app-race:not(.race-open) .fx-stick .fx-rnose{display:none !important}
+body.app-race.race-open .fx-racelist{display:none !important}
+body.app-race .fx-stick .fx-rnose button.fx-backlist{
+  background:#0B7A45 !important;
+  border-color:#0B7A45 !important;
+  color:#fff !important;
+  min-width:52px;
+}
 
 /* board canvas */
 body.app-race .ra-board[data-ra-ui="v39"]{gap:10px}
@@ -1674,6 +1700,7 @@ body.app-race .ra-lazy-ph{display:flex;align-items:center;justify-content:center
 <button type="button" class="fx-morebtn" data-fx-open-more>レース詳細</button>
 </div>
 <div class="fx-rnose" aria-label="レース番号">
+<button type="button" class="fx-backlist" data-fx-back-list>一覧</button>
 <button type="button" class="fx-step" data-fx-prev aria-label="前R">前R</button>
 {% for rr in _rnav %}
 {% if rr.get('レース') is not none %}
@@ -2344,6 +2371,35 @@ body.app-race .ra-lazy-ph{display:flex;align-items:center;justify-content:center
 </article>
 {% endmacro %}
 
+{% set _buy_n = namespace(v=0) %}
+{% for rr in _races_ordered %}
+  {% if ('' ~ (rr.get('投資判定') or '')).startswith('買い') %}{% set _buy_n.v = _buy_n.v + 1 %}{% endif %}
+{% endfor %}
+<nav class="fx-racelist" aria-label="レース一覧">
+<div class="fx-rlist-head"><b>{{selected_venue or '開催'}}</b><span>買い {{_buy_n.v}} / {{_races_ordered|length}}</span></div>
+{% for r in _races_ordered %}
+  {% set _row_buy = ('' ~ (r.get('投資判定') or '')).startswith('買い') %}
+  {% set _row_name = r.get('レース名') or '' %}
+  {% if _row_name in _blank %}{% set _row_name = '' %}{% endif %}
+  {% set _row_hon = r.get('本命表示') or r.get('本命') or '' %}
+  {% if _row_hon in _blank or _row_hon == '—' %}{% set _row_hon = '' %}{% endif %}
+  {% set _row_start = r.get('発走時刻') or r.get('発走') or r.get('発走時間') or '' %}
+  {% set _row_surf = r.get('芝ダ') or r.get('馬場種別') or '' %}
+  {% set _row_dist = r.get('距離') or r.get('距離表示') or '' %}
+  {% set _row_heads = '' %}
+  {% if r.get('表示頭数') not in _blank %}{% set _row_heads = (r.get('表示頭数')|int)|string ~ '頭' %}
+  {% elif r.get('データ頭数') not in _blank %}{% set _row_heads = (r.get('データ頭数')|int)|string ~ '頭' %}{% endif %}
+  {% set _row_ev = r.get('期待回収率短') or r.get('期待値表示') or '' %}
+<button type="button" class="fx-rrow{% if _row_buy %} is-buy{% endif %}" data-open-race="race-{{r['race_id']}}">
+<span class="fx-rno">{% if r.get('レース') is not none %}{{r['レース']|int}}{% endif %}<small>R</small></span>
+<span class="fx-rbody">
+<b>{% if _row_name %}{{_row_name}}{% elif _row_hon %}本命 {{_row_hon}}{% else %}{{r['レース']|int}}R{% endif %}</b>
+<small>{% if _row_start %}{{_row_start}}{% endif %}{% if _row_surf %} {{_row_surf}}{% endif %}{% if _row_dist %} {{_row_dist}}{% if 'm' not in (_row_dist|string|lower) %}m{% endif %}{% endif %}{% if _row_heads %} {{_row_heads}}{% endif %}{% if _row_ev and _row_ev not in _blank %} · 期待値 {{_row_ev}}{% if '%' not in (_row_ev|string) %}%{% endif %}{% endif %}</small>
+</span>
+<span class="fx-rbuy">{% if _row_buy %}買い{% else %}見送り{% endif %}</span>
+</button>
+{% endfor %}
+</nav>
 <div class="fx-races" id="predict-acc-list">
 {% set _focus_rid = focus_race_id if focus_race_id is defined and focus_race_id else '' %}
 {% if not _focus_rid %}
@@ -2554,6 +2610,18 @@ body.app-race .ra-lazy-ph{display:flex;align-items:center;justify-content:center
       });
       return;
     }
+    var backList=e.target.closest('[data-fx-back-list]');
+    if(backList){
+      e.preventDefault();
+      list.classList.remove('is-open');
+      document.body.classList.remove('race-open');
+      races.forEach(function(el){ el.classList.remove('is-on'); });
+      if(history && history.replaceState){
+        try{ history.replaceState(null,'', location.pathname+location.search); }catch(err){}
+      }
+      try{ window.scrollTo(0, 0); }catch(err){}
+      return;
+    }
     var moreBtn=e.target.closest('[data-fx-open-more]');
     if(moreBtn){
       e.preventDefault();
@@ -2596,14 +2664,10 @@ body.app-race .ra-lazy-ph{display:flex;align-items:center;justify-content:center
   }
   openFromHash();
   window.addEventListener('hashchange', openFromHash);
-  var start=races.filter(function(r){return r.getAttribute('data-race-judge')==='buy';})[0] || races[0];
-  if(!list.classList.contains('is-open') && start){
-    showRace(start, false);
-  }
   // 隣Rを先読みして切替を軽くする
   setTimeout(function(){
     try{
-      var on=races.filter(function(r){return r.classList.contains('is-on');})[0] || start;
+      var on=races.filter(function(r){return r.classList.contains('is-on');})[0];
       var i=races.indexOf(on);
       [races[i+1], races[i-1]].forEach(function(n){ if(n) ensureLazyBoard(n); });
     }catch(e){}
