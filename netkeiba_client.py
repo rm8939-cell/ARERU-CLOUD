@@ -153,6 +153,98 @@ def base_url(source: str = "jra") -> str:
     return NAR_BASE if source == "nar" else BASE
 
 
+RACE_CARD_CACHE = Path("data/cache/race_cards")
+_GRADE_BY_ICON = {
+    "Icon_GradeType1": "GⅠ",
+    "Icon_GradeType2": "GⅡ",
+    "Icon_GradeType3": "GⅢ",
+}
+_SURFACE_BY_MARK = {"芝": "芝", "ダ": "ダート", "障": "障害"}
+
+
+def parse_race_list_cards(html: str) -> dict[str, dict]:
+    """race_list_sub のHTMLから race_id → レース名など。発走時刻は捨てる。"""
+    soup = BeautifulSoup(html or "", "lxml")
+    out: dict[str, dict] = {}
+    for a in soup.select("a[href*='race_id=']"):
+        m = re.search(r"race_id=(\d{12})", a.get("href") or "")
+        title = a.select_one(".ItemTitle")
+        name = title.get_text(strip=True) if title else ""
+        if not m or not name or m.group(1) in out:
+            continue
+        surface = ""
+        distance = ""
+        long_el = a.select_one(".RaceList_ItemLong")
+        if long_el:
+            dm = re.search(r"(芝|ダ|障)\s*(\d+)", long_el.get_text(" ", strip=True))
+            if dm:
+                surface = _SURFACE_BY_MARK.get(dm.group(1), "")
+                distance = dm.group(2)
+        heads = ""
+        num_el = a.select_one(".RaceList_Itemnumber")
+        if num_el:
+            hm = re.search(r"(\d+)", num_el.get_text(" ", strip=True))
+            if hm:
+                heads = hm.group(1)
+        grade = ""
+        icon = a.select_one(".Icon_GradeType")
+        if icon:
+            classes = set(icon.get("class") or [])
+            for key, label in _GRADE_BY_ICON.items():
+                if key in classes:
+                    grade = label
+                    break
+        out[m.group(1)] = {
+            "name": name,
+            "surface": surface,
+            "distance": distance,
+            "heads": heads,
+            "grade": grade,
+        }
+    return out
+
+
+def cached_race_list_cards(yyyymmdd: str, source: str = "jra") -> dict:
+    """開催日のレース名。取れた結果だけ data/cache に残し、失敗時は空。"""
+    day = re.sub(r"\D", "", str(yyyymmdd or ""))[:8]
+    if len(day) != 8:
+        return {}
+    src = "nar" if str(source or "").lower() == "nar" else "jra"
+    path = RACE_CARD_CACHE / f"{src}_{day}.json"
+    if path.exists() and path.stat().st_size > 2:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data:
+                return data
+        except Exception:
+            pass
+    url = f"{base_url(src)}/top/race_list_sub.html?kaisai_date={day}"
+    try:
+        r = requests.get(
+            url,
+            timeout=8,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; ARERU-CLOUD/1.0)",
+                "Accept-Language": "ja,en;q=0.8",
+            },
+        )
+        r.raise_for_status()
+        if not r.encoding or r.encoding.lower() == "iso-8859-1":
+            r.encoding = "utf-8"
+        cards = parse_race_list_cards(r.text or "")
+    except Exception as e:
+        print(f"[race-cards] 取得失敗 source={src} date={day} err={type(e).__name__}: {e}", flush=True)
+        return {}
+    if not cards:
+        return {}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cards, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:
+        print(f"[race-cards] 保存失敗 {path} err={type(e).__name__}: {e}", flush=True)
+    return cards
+
+
 class NetkeibaClient:
     def __init__(self, sleep: float = 0.25):
         self.session = requests.Session()
