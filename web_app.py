@@ -3520,7 +3520,42 @@ def _predict_races_for_venue(selected: str, source: str, venue: str = '') -> lis
             r for r in races
             if _nv(str(r.get('開催地') or '').strip()) == want
         ]
+    _attach_race_list_cards(races, selected, source)
     return races
+
+
+def _attach_race_list_cards(races, selected: str, source: str) -> None:
+    """表示用。レース名が空なら開催一覧の名前を足す。予想の中身は変えない。"""
+    if not races or not selected:
+        return
+    try:
+        from netkeiba_client import cached_race_list_cards
+    except Exception:
+        return
+    sources = ('jra', 'nar') if source == 'all' else ((source,) if source in ('jra', 'nar') else ('jra',))
+    cards = {}
+    for src in sources:
+        try:
+            cards.update(cached_race_list_cards(selected, src) or {})
+        except Exception as e:
+            print(f'[race-cards] attach fail source={src} date={selected} err={e}', flush=True)
+    if not cards:
+        return
+    for race in races:
+        card = cards.get(_norm_race_id(race.get('race_id', '')))
+        if not isinstance(card, dict):
+            continue
+        name = str(card.get('name') or '').strip()
+        if name and _disp_blank(race.get('レース名')):
+            race['レース名'] = name
+        if card.get('surface') and _disp_blank(race.get('芝ダ')) and _disp_blank(race.get('馬場種別')):
+            race['芝ダ'] = card.get('surface')
+        if card.get('distance') and _disp_blank(race.get('距離')) and _disp_blank(race.get('距離表示')):
+            race['距離'] = str(card.get('distance'))
+        grade = str(card.get('grade') or '').strip()
+        if grade and _disp_blank(race.get('重賞グレード')):
+            race['重賞グレード'] = grade
+            race['重賞レース'] = True
 
 
 def build_today_ai_board(races: list, verification: dict | None = None) -> dict:
@@ -5471,6 +5506,8 @@ def index():
     except Exception:
         pred_prev_date = ''
         pred_next_date = ''
+    if mode == 'predict' and races:
+        _attach_race_list_cards(races, selected, source)
     html = render_template('index.html',races=races,targets=targets,selected_date=selected,today=today,
         message=message,available_dates=av,source=source,mode=mode,has_results=has_results,
         analysis=analysis_data(races if not show_venue_picker else []),verification=verification,
