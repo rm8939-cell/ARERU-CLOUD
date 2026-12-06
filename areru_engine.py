@@ -5,7 +5,9 @@ import numpy as np
 import pandas as pd
 
 DATA_DIR=Path('data'); CONFIG_FILE=DATA_DIR/'areru_v2_config.json'
-DEFAULT_WEIGHTS={'performance':0.28,'upset':0.24,'consistency':0.12,'trend':0.12,'value':0.14,'context':0.10}
+# 過去開催の検証で upset/value 過重視は本命精度を下げたため、
+# 近走パフォーマンスと安定感を厚めにした。
+DEFAULT_WEIGHTS={'performance':0.38,'upset':0.08,'consistency':0.22,'trend':0.12,'value':0.08,'context':0.12}
 RECENCY=np.array([1.0,.82,.65,.48,.34])
 
 def clean_name(x): return re.sub(r'[\s\u3000]+','',str(x)).strip()
@@ -152,13 +154,18 @@ def _optimize_ticket(kind, candidates, g, max_points):
     if not candidates:
         return {"買い目":[],"的中期待":0.0,"候補数":0,"圧縮理由":"候補なし"}
     best=candidates[0][0]
-    floor={"ワイド":0.42,"馬連":0.34,"三連複":0.28}[kind]
+    # 薄い点を切る閾値を引き上げ、点数を絞る
+    floor={"ワイド":0.55,"馬連":0.50,"三連複":0.45}[kind]
+    min_p={"ワイド":8.0,"馬連":5.0,"三連複":2.5}[kind]
     chosen=[]
     for p,idxs in candidates:
         if len(chosen)>=max_points: break
-        if p < best*floor: break
+        if p < best*floor or p < min_p: break
         chosen.append((p,idxs))
     if not chosen:
+        # 最強点でも下限未満なら見送り（無理に1点買わない）
+        if best < min_p:
+            return {"買い目":[],"的中期待":round(float(best),1),"候補数":len(candidates),"圧縮理由":"仮想的中率が低く見送り"}
         chosen=[candidates[0]]
     # 同一レース内で、確率の薄い点を広げ過ぎないための暫定圧縮。
     # 複数買い目全体の真の的中確率はイベント重複があるため単純加算しない。
@@ -175,6 +182,17 @@ def _optimize_ticket(kind, candidates, g, max_points):
     }
 
 
+def race_confidence(main_place, clarity, chaos, spread, top_edge):
+    """レース単位の自信度。平穏・軸明確・指数差ありを加点。"""
+    return clamp(
+        main_place * 0.34
+        + clarity * 0.90
+        + max(0.0, 70.0 - chaos) * 0.28
+        + min(spread, 25.0) * 1.1
+        + min(top_edge, 12.0) * 1.6
+    )
+
+
 def build_predictions(target_str, runners, history=None, weights=None):
     target=pd.Timestamp(target_str); weights=weights or load_weights(); r=runners.copy()
     r['_date']=parse_date(r['日付']); r=r[r['_date'].dt.normalize()==target.normalize()].copy()
@@ -189,61 +207,76 @@ def build_predictions(target_str, runners, history=None, weights=None):
     sd=pd.DataFrame(scored); out=[]
     for race_id,g0 in sd.groupby('race_id',sort=False):
         g, orders=simulate_race(g0.sort_values('AREru指数',ascending=False),20000); n=len(g)
-        top=g['AREru指数'].iloc[0]; spread=top-g['AREru指数'].iloc[min(4,n-1)]; upset_share=(g['因子_upset']>=65).mean()
-        chaos=clamp(35+(75-top)*.8+(18-spread)*1.3+upset_share*28)
+        top=float(g['AREru指数'].iloc[0])
+        spread=float(top-g['AREru指数'].median())
+        top_edge=float(top-g['AREru指数'].iloc[1]) if n>=2 else 0.0
+        upset_share=float((g['因子_upset']>=65).mean())
+        chaos=clamp(35+(75-top)*.8+(18-max(spread,1))*.9+upset_share*22)
         p1=num(g['人気1']) if '人気1' in g else pd.Series(np.nan,index=g.index)
         danger_score=pd.Series(50,index=g.index,dtype=float)+(g['AREru指数'].max()-g['AREru指数'])*.8+np.where(p1<=3,12,0)-(g['因子_upset']-50)*.35
         danger_idx=danger_score.idxmax(); danger=g.loc[danger_idx]
-        hole_score=g['AREru指数']*.40+g['因子_upset']*.20+g['因子_value']*.15+g['SIM3着内率']*.25+np.where(p1>=6,8,0)
-        main=g.sort_values(['SIM3着内率','AREru指数'],ascending=False).iloc[0]
+        # 相手馬は指数とSIMを優先。穴寄りスコアの比重を下げて軸ブレを防ぐ。
+        hole_score=g['AREru指数']*.55+g['SIM3着内率']*.30+g['因子_consistency']*.10+g['因子_upset']*.05
+        # 本命は AREru指数を第一、SIM3着内率を第二に固定
+        main=g.sort_values(['AREru指数','SIM3着内率'],ascending=False).iloc[0]
         rest=g[g['馬名']!=main['馬名']].copy().assign(_hole=hole_score[g['馬名']!=main['馬名']])
-        ranked=rest.sort_values(['_hole','SIM3着内率'],ascending=False).head(4)
+        ranked=rest.sort_values(['_hole','AREru指数'],ascending=False).head(4)
         marks=['○','▲','△','☆']; mark_rows=[]
         for mark,(_,x) in zip(marks,ranked.iterrows()):
             mark_rows.append({'印':mark,'馬名':str(x['馬名']),'3着内率':round(float(x['SIM3着内率']),1),'理由':str(x['理由'])})
         main_place=float(main['SIM3着内率']); alt_place=float(ranked['SIM3着内率'].max()) if len(ranked) else 0
-        clarity=max(0,float(main['SIM3着内率'])-float(g['SIM3着内率'].median()))
-        bet=clamp(main_place*.38+alt_place*.22+clarity*.75+chaos*.16+float(danger_score.max())*.08)
+        clarity=max(0.0,float(main['SIM3着内率'])-float(g['SIM3着内率'].median()))
+        conf=race_confidence(main_place,clarity,chaos,spread,top_edge)
+        # 買い基礎値は「自信度」中心。荒れ加点は廃止し、波乱は減点。
+        bet=clamp(conf*0.72 + main_place*0.18 + alt_place*0.10 - max(0.0,chaos-55)*0.35)
         if bet>=80: bet_label='勝負'; bet_class='battle'
         elif bet>=65: bet_label='狙い目'; bet_class='target'
         elif bet>=50: bet_label='監視'; bet_class='watch'
         else: bet_label='見送り'; bet_class='skip'
         bet_reason=[]
         if main_place>=45: bet_reason.append('軸候補の3着内率が高い')
-        if alt_place>=25: bet_reason.append('相手候補に上位進出余地')
-        if chaos>=60: bet_reason.append('波乱シグナル')
+        if clarity>=10: bet_reason.append('軸が相対的に明確')
+        if spread>=10: bet_reason.append('指数差がある')
+        if chaos>=60: bet_reason.append('波乱シグナル（慎重）')
         if clarity<8: bet_reason.append('軸が絞りにくい')
         if bet<50: bet_reason.append('買い条件不足')
         judge='大荒れ警戒' if chaos>=80 else ('波乱' if chaos>=60 else ('注意' if chaos>=40 else '平穏'))
-        names={x['印']:x['馬名'] for x in mark_rows}; main_name=str(main['馬名'])
+        main_name=str(main['馬名'])
 
-        # 20,000回の全着順から、券種別の組み合わせ確率を直接集計。
+        # 20,000回の全着順から、券種別の組み合わせ確率を直接集計。点数は抑制。
         candidates=_ticket_candidates(g,orders)
-        wide_plan=_optimize_ticket("ワイド",candidates["ワイド"],g,3)
-        quinella_plan=_optimize_ticket("馬連",candidates["馬連"],g,2)
-        trio_plan=_optimize_ticket("三連複",candidates["三連複"],g,6)
+        wide_plan=_optimize_ticket("ワイド",candidates["ワイド"],g,2)
+        quinella_plan=_optimize_ticket("馬連",candidates["馬連"],g,1)
+        trio_plan=_optimize_ticket("三連複",candidates["三連複"],g,3)
 
-        wide_score=clamp(wide_plan["的中期待"]*2.0 + main_place*.45)
-        quinella_score=clamp(quinella_plan["的中期待"]*3.0 + float(main["SIM勝率"])*.8)
-        trio_score=clamp(trio_plan["的中期待"]*5.0 + chaos*.25)
+        wide_score=clamp(wide_plan["的中期待"]*2.0 + main_place*.45 + conf*.15)
+        quinella_score=clamp(quinella_plan["的中期待"]*3.0 + float(main["SIM勝率"])*.8 + max(0.0,clarity-8)*.8)
+        # 三連複は波乱時以外は加点しすぎない
+        trio_score=clamp(trio_plan["的中期待"]*4.0 + max(0.0,chaos-60)*.35)
 
         def go_label(v):
-            return '買い候補' if v>=70 else ('条件付き' if v>=55 else '見送り')
+            return '買い候補' if v>=75 else ('条件付き' if v>=60 else '見送り')
 
         plans=[
             ("ワイド",wide_score,wide_plan),
             ("馬連",quinella_score,quinella_plan),
             ("三連複",trio_score,trio_plan),
         ]
-        plans_sorted=sorted(plans,key=lambda x:x[1],reverse=True)
-        best_kind=plans_sorted[0][0]
-        best_score=plans_sorted[0][1]
-
-        # その日の全レース内でのS/A/B/Cは後段で相対順位化するため、ここでは基礎値を保存。
-        ticket_reason=(
-            f"{best_kind}型。20,000回の仮想レースで組み合わせ同時好走率を比較し、"
-            f"{plans_sorted[0][2]['圧縮理由']}。"
-        )
+        # 低自信レースは券種を無理に立てない
+        if conf < 55 or not any(p["買い目"] for _,_,p in plans):
+            best_kind='見送り'
+            ticket_reason='自信度不足、または有力買い目なし。見送り推奨。'
+            plans_sorted=plans
+        else:
+            plans_sorted=sorted(
+                [(k,s,p) for k,s,p in plans if p["買い目"]],
+                key=lambda x:x[1],reverse=True,
+            ) or plans
+            best_kind=plans_sorted[0][0]
+            ticket_reason=(
+                f"{best_kind}型。自信度{conf:.0f}。"
+                f"20,000回仮想レースの同時好走率で比較し、{plans_sorted[0][2]['圧縮理由']}。"
+            )
 
         def plan_text(plan):
             return '｜'.join(
@@ -255,6 +288,7 @@ def build_predictions(target_str, runners, history=None, weights=None):
           'race_id':race_id,'開催地':venue_from_race_id(race_id),'レース':int(float(main['レース'])),'荒れ度':round(chaos,1),'判定':judge,
           '荒れクラス':'storm' if chaos>=80 else ('wave' if chaos>=60 else ('caution' if chaos>=40 else 'calm')),
           'BET期待値':round(bet,1),'BET判定':bet_label,'BETクラス':bet_class,'BET理由':' / '.join(bet_reason),
+          '自信度':round(conf,1),'指数差':round(spread,1),'軸明確度':round(clarity,1),
           'シミュレーション回数':20000,'本命':main_name,'本命AREru指数':main['AREru指数'],'シミュレーション勝率':round(main['SIM勝率'],1),'シミュレーション3着内率':round(main['SIM3着内率'],1),'AI適正オッズ':round(main['AI適正オッズ'],1),'本命理由':main['理由'],
           '人気馬危険':danger['馬名'],'危険度':round(clamp(danger_score.loc[danger_idx]),1),'危険理由':'近走評価と人気履歴のズレを検出',
           '印データ':json.dumps(mark_rows,ensure_ascii=False),
@@ -267,25 +301,42 @@ def build_predictions(target_str, runners, history=None, weights=None):
 
     result=pd.DataFrame(out).sort_values(['開催地','レース']).reset_index(drop=True)
 
-    # 開催日内の相対順位でS/A/B/Cを付与。
-    # 生の基礎値は上限100に張り付きやすいため、表示用の買い期待度は
-    # 順位パーセンタイル + 基礎値の差を使って再スケールする。
-    raw_bet=result['BET期待値'].astype(float).copy()
+    # 自信度ベースで開催日内相対順位化。絶対閾値未満は降格し、薄いS/Aを作らない。
+    raw_bet=result['自信度'].astype(float).copy()
     order=raw_bet.rank(method='first',ascending=False).astype(int)
     total=len(result)
     pct=(total-order)/(max(total-1,1))
     raw_min=float(raw_bet.min()); raw_max=float(raw_bet.max())
     raw_norm=(raw_bet-raw_min)/(raw_max-raw_min) if raw_max>raw_min else pd.Series(0.5,index=result.index)
     display_score=(38 + pct*52 + raw_norm*8).clip(0,98.7)
-    result['買い期待度基礎値']=raw_bet.round(1)
+    result['買い期待度基礎値']=result['BET期待値'].astype(float).round(1)
     result['BET期待値']=display_score.round(1)
-    def grade(rank):
-        if rank<=min(2,total): return 'S'
-        if rank<=min(5,total): return 'A'
-        if rank<=max(8,int(total*.35)): return 'B'
-        return 'C'
-    result['勝負ランク']=order.map(grade)
+
+    grades=[]
+    for i,row in result.iterrows():
+        rk=int(order.loc[i]); conf=float(row['自信度']); chaos=float(row['荒れ度'])
+        if rk<=min(2,total) and conf>=62 and chaos<=70:
+            g='S'
+        elif rk<=min(5,total) and conf>=55 and chaos<=75:
+            g='A'
+        elif rk<=max(8,int(total*.35)) and conf>=48:
+            g='B'
+        else:
+            g='C'
+        # 絶対条件を満たさない上位も降格
+        if g in ('S','A') and (conf<55 or chaos>75):
+            g='B' if conf>=48 else 'C'
+        grades.append(g)
+    result['勝負ランク']=grades
     result['BET判定']=result['勝負ランク'].map({'S':'今日の勝負','A':'買い候補','B':'オッズ次第','C':'見送り'})
     result['BETクラス']=result['勝負ランク'].map({'S':'battle','A':'target','B':'watch','C':'skip'})
+
+    # Cランクは券種を見送りに寄せ、資金分散を防ぐ
+    skip_mask=result['勝負ランク'].eq('C')
+    if skip_mask.any():
+        result.loc[skip_mask,'推奨券種']='見送り'
+        result.loc[skip_mask,'馬券戦略理由']='Cランクのため見送り。資金温存を優先。'
+        for kind in ('ワイド','馬連','三連複'):
+            result.loc[skip_mask,f'{kind}判定']='見送り'
     return result,sd
 

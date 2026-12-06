@@ -24,6 +24,12 @@ Macでは run_areru.command をダブルクリックでも起動できます。
 ・predictions_by_date を自動生成
 ・Web日付プルダウンは runners.csv ∪ 生成済み predictions を表示
 
+【予測改善】
+・指数重みを performance/consistency 中心へ再設定（upset過重視を抑制）
+・本命は AREru指数優先、レース選定は自信度ベース
+・S/A に絶対閾値を導入し、薄い上位を降格
+・券種点数を圧縮し、Cランクは見送り固定
+
 【重要なデータ上の制約】
 Webに出せる開催日は data/runners.csv（なければ旧 score_test_data.csv）と predictions_by_date の日付が基準です。
 また過去日出馬データに当日の競馬場・距離・馬場・斤量・騎手が保存されていないため、v2の「条件適性」は対象日前の履歴から推定しています。

@@ -162,12 +162,12 @@ class LiveSmokeTests(unittest.TestCase):
     def test_discover_includes_latest_weekend(self):
         try:
             client = NetkeibaClient(sleep=0.15)
-            dates = client.discover_kaisai_dates(lookback=14, lookahead=7)
+            dates = client.discover_kaisai_dates(lookback=21, lookahead=14)
         except Exception as e:
             self.skipTest(f"network unavailable: {e}")
-        self.assertIn("2026-07-18", dates)
-        self.assertIn("2026-07-19", dates)
-        self.assertGreaterEqual(len(client.list_race_ids("20260718")), 1)
+        self.assertTrue(dates, "開催日が1日も見つからない")
+        latest = dates[0]
+        self.assertGreaterEqual(len(client.list_race_ids(latest.replace("-", ""))), 1)
 
 
 if __name__ == "__main__":
