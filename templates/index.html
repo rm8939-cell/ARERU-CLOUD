@@ -59,16 +59,16 @@
 </section>{% endfor %}
 {% else %}<section class="empty-state"><h2>検証データなし</h2></section>{% endif %}
 {% else %}
-{% if targets %}<section class="targets"><h2>本日の買い候補｜S・Aランクのみ</h2>{% for t in targets %}<a class="target-row" href="#race-{{t['race_id']|urlencode}}"><div class="rank">{{t['勝負ランク']}}</div><div class="target-name">{{t['開催地']}} / {{'%02d'|format(t['レース']|int)}}R<small>{{t['BET判定']}} · 主戦 {{t['推奨券種']}}</small></div><div class="target-score">{{t['BET期待値']}}<small>買い期待度</small></div></a>{% endfor %}</section>{% else %}<section class="empty-state"><div class="empty-kicker">NO S / A</div><h2>本日の買い候補はありません</h2><p>S・Aランクのレースが無い日です。下の全レース一覧で B/C を確認できます。</p></section>{% endif %}
+{% if targets %}<section class="targets"><h2>本日の買い候補｜S・Aランクのみ</h2>{% for t in targets %}<a class="target-row" href="#race-{{t['race_id']|urlencode}}"><div class="rank">{{t['勝負ランク']}}</div><div class="target-name">{{t['開催地']}} / {{'%02d'|format(t['レース']|int)}}R<small>{{t['BET判定']}} · 主戦 {{t['推奨券種']}}</small></div><div class="target-score">{{t['BET期待値']}}<small>買い期待度（点）</small></div></a>{% endfor %}</section>{% else %}<section class="empty-state"><div class="empty-kicker">NO S / A</div><h2>本日の買い候補はありません</h2><p>S・Aランクのレースが無い日です。下の全レース一覧で B/C を確認できます。</p></section>{% endif %}
 {% for r in races %}<section id="race-{{r['race_id']|urlencode}}" class="race {{r['荒れクラス']}}">
 <div class="race-head"><div class="venue">{{r['開催地']}} / {{'%02d'|format(r['レース']|int)}}R<small>S/A={{r['勝負ランク']}} · 20,000回</small></div><div class="heat">{{r['本命AREru指数']}}<small>本命指数 · 荒れ{{r['荒れ度']}} · {{r['判定']}}</small></div></div>
-<div class="betbar"><span>{{r['勝負ランク']}}｜{{r['BET判定']}}</span><span>買い期待度 {{r['BET期待値']}}{% if r.get('自信度') %} · 自信{{r['自信度']}}{% endif %}</span></div>
+<div class="betbar"><span>{{r['勝負ランク']}}｜{{r['BET判定']}}</span><span>買い期待度 {{r['BET期待値']}}点{% if r.get('自信度') %} · 自信{{r['自信度']}}点{% endif %}</span></div>
 <div class="box"><div class="label">本命評価</div><div class="horse">◎ {{r['本命']}}</div><div class="metrics"><div class="metric"><b>{{r['本命AREru指数']}}</b><small>総合指数</small></div><div class="metric"><b>{{r['シミュレーション勝率']}}%</b><small>仮想勝率</small></div><div class="metric"><b>{{r['シミュレーション3着内率']}}%</b><small>仮想3着内率</small></div></div><div class="reason">AI適正オッズ {{r['AI適正オッズ']}}倍 · {{r['本命理由']}}</div></div>
 <div class="section"><div class="section-title">AI評価順位</div><div class="marks">{% for x in r['印一覧'] %}<div class="mark"><b>{{x['印']}}</b><div><span>{{x['馬名']}}</span><small>仮想3着内 {{x['3着内率']}}% · {{x['理由']}}</small></div></div>{% endfor %}</div></div>
 <div class="section"><div class="section-title danger">危険な人気馬</div><div class="horse">⚠ {{r['人気馬危険']}}</div><div class="reason">危険度 {{r['危険度']}} · {{r['危険理由']}}</div></div>
 <div class="section"><div class="section-title gold">AI馬券戦略</div><div class="strategy"><div class="label">このレースの主戦</div><strong>{{r['推奨券種']}}</strong><p>{{r['馬券戦略理由']}}</p></div>
-<div class="betplan">{% for kind in ['ワイド','馬連','三連複'] %}<div class="ticket"><div class="ticket-head"><span>{{kind}}｜{{r[kind+'判定']}}</span><span class="ticket-score">適性 {{r[kind+'評価']}}</span></div><ul>{% for x in r[kind+'買い目一覧'] %}<li>{{x}}</li>{% endfor %}</ul><div class="compress">{{r[kind+'圧縮']}}</div></div>{% endfor %}</div>
+<div class="betplan">{% for kind in ['ワイド','馬連','三連複'] %}<div class="ticket"><div class="ticket-head"><span>{{kind}}｜{{r[kind+'判定']}}</span><span class="ticket-score">適性 {{r[kind+'評価']}}点</span></div><ul>{% for x in r[kind+'買い目一覧'] %}<li>{{x}}</li>{% endfor %}</ul><div class="compress">{{r[kind+'圧縮']}}</div></div>{% endfor %}</div>
 <div class="odds-wait"><b>合成オッズ・期待回収率</b><br>券種別の当日オッズ接続後に算出。数字を作らず、実オッズが取れた時だけ「合成オッズ・的中期待・期待回収率・妙味」を表示します。</div></div>
-<div class="beta">β版 · 実着順は予想入力に未使用 · 買い期待度は回収率ではありません</div><div class="toplink"><a href="#top">↑ 買い候補TOPへ戻る</a></div></section>{% endfor %}
+<div class="beta">β版 · 実着順は予想入力に未使用 · 買い期待度は％ではなく相対点（目安80点台が上限）で、回収率ではありません</div><div class="toplink"><a href="#top">↑ 買い候補TOPへ戻る</a></div></section>{% endfor %}
 {% endif %}
 </main></body></html>

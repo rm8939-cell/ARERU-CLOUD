@@ -258,13 +258,16 @@ def build_predictions(target_str, runners, history=None, weights=None):
         quinella_plan=_optimize_ticket("馬連",candidates["馬連"],g,1)
         trio_plan=_optimize_ticket("三連複",candidates["三連複"],g,3)
 
-        wide_score=clamp(wide_plan["的中期待"]*2.0 + main_place*.45 + conf*.15)
-        quinella_score=clamp(quinella_plan["的中期待"]*3.0 + float(main["SIM勝率"])*.8 + max(0.0,clarity-8)*.8)
-        # 三連複は波乱時以外は加点しすぎない
-        trio_score=clamp(trio_plan["的中期待"]*4.0 + max(0.0,chaos-60)*.35)
+        # 券種適性は100点満点。係数を抑えて上限張り付きを防ぐ。
+        wide_score=clamp(wide_plan["的中期待"]*1.15 + main_place*.22 + conf*.12, 0, 92)
+        quinella_score=clamp(
+            quinella_plan["的中期待"]*1.6 + float(main["SIM勝率"])*.45 + max(0.0,clarity-8)*.5,
+            0, 92,
+        )
+        trio_score=clamp(trio_plan["的中期待"]*2.2 + max(0.0,chaos-60)*.25, 0, 88)
 
         def go_label(v):
-            return '買い候補' if v>=75 else ('条件付き' if v>=60 else '見送り')
+            return '買い候補' if v>=70 else ('条件付き' if v>=55 else '見送り')
 
         plans=[
             ("ワイド",wide_score,wide_plan),
@@ -326,7 +329,9 @@ def build_predictions(target_str, runners, history=None, weights=None):
     pct=(total-order)/(max(total-1,1))
     raw_min=float(raw_bet.min()); raw_max=float(raw_bet.max())
     raw_norm=(raw_bet-raw_min)/(raw_max-raw_min) if raw_max>raw_min else pd.Series(0.5,index=result.index)
-    display_score=(38 + pct*52 + raw_norm*8).clip(0,98.7)
+    # 買い期待値は「点」(0-100点)。上位でも80点台までに抑え、差が見えるようにする。
+    # 旧: 38+pct*52+raw*8 → 上限98でSが100点っぽく見える問題があった。
+    display_score=(32 + pct*42 + raw_norm*8).clip(0, 86)
     result['BET期待値']=display_score.round(1)
 
     conf_floor=float(raw_bet.quantile(0.25)) if total else 0.0
