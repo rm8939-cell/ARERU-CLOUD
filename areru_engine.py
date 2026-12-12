@@ -182,15 +182,24 @@ def _optimize_ticket(kind, candidates, g, max_points):
     }
 
 
-def race_confidence(main_place, clarity, chaos, spread, top_edge):
-    """レース単位の自信度。平穏・軸明確・指数差ありを加点。"""
-    return clamp(
-        main_place * 0.34
-        + clarity * 0.90
-        + max(0.0, 70.0 - chaos) * 0.28
-        + min(spread, 25.0) * 1.1
-        + min(top_edge, 12.0) * 1.6
+def race_confidence(main_place, clarity, chaos, spread, top_edge, top_are=60.0):
+    """レース単位の自信度（0-100）。上限張り付きを避け、レース差が残るよう正規化。"""
+    # 各要素を0-1相当に圧縮してから合成する
+    place_n = clamp(main_place, 0, 80) / 80.0
+    clarity_n = clamp(clarity, 0, 30) / 30.0
+    calm_n = clamp(100.0 - chaos, 0, 100) / 100.0
+    spread_n = clamp(spread, 0, 20) / 20.0
+    edge_n = clamp(top_edge, 0, 10) / 10.0
+    are_n = clamp(top_are, 35, 85) / 85.0
+    score = (
+        place_n * 32
+        + clarity_n * 22
+        + calm_n * 16
+        + spread_n * 12
+        + edge_n * 10
+        + are_n * 8
     )
+    return clamp(score, 1, 99)
 
 
 def build_predictions(target_str, runners, history=None, weights=None):
@@ -226,9 +235,9 @@ def build_predictions(target_str, runners, history=None, weights=None):
             mark_rows.append({'印':mark,'馬名':str(x['馬名']),'3着内率':round(float(x['SIM3着内率']),1),'理由':str(x['理由'])})
         main_place=float(main['SIM3着内率']); alt_place=float(ranked['SIM3着内率'].max()) if len(ranked) else 0
         clarity=max(0.0,float(main['SIM3着内率'])-float(g['SIM3着内率'].median()))
-        conf=race_confidence(main_place,clarity,chaos,spread,top_edge)
-        # 買い基礎値は「自信度」中心。荒れ加点は廃止し、波乱は減点。
-        bet=clamp(conf*0.72 + main_place*0.18 + alt_place*0.10 - max(0.0,chaos-55)*0.35)
+        conf=race_confidence(main_place,clarity,chaos,spread,top_edge,top_are=float(main['AREru指数']))
+        # 買い基礎値は自信度中心。波乱は減点。
+        bet=clamp(conf*0.70 + main_place*0.18 + alt_place*0.12 - max(0.0,chaos-55)*0.35)
         if bet>=80: bet_label='勝負'; bet_class='battle'
         elif bet>=65: bet_label='狙い目'; bet_class='target'
         elif bet>=50: bet_label='監視'; bet_class='watch'
@@ -301,31 +310,42 @@ def build_predictions(target_str, runners, history=None, weights=None):
 
     result=pd.DataFrame(out).sort_values(['開催地','レース']).reset_index(drop=True)
 
-    # 自信度ベースで開催日内相対順位化。絶対閾値未満は降格し、薄いS/Aを作らない。
+    # 開催日内は自信度で相対順位化。S/A枠は必ず残し、明らかに崩れたレースだけ降格。
+    # BET期待値は後で表示用に上書きするため、先に基礎値を確定する。
+    if '買い期待度基礎値' not in result.columns:
+        result['買い期待度基礎値']=result['BET期待値'].astype(float).round(1)
     raw_bet=result['自信度'].astype(float).copy()
-    order=raw_bet.rank(method='first',ascending=False).astype(int)
+    # 同点が多いと開催地順の先頭ばかりSになるため、軸明確度・買い基礎値でタイブレーク
+    tiebreak=(
+        result['自信度'].astype(float) * 1000
+        + result['軸明確度'].astype(float) * 10
+        + result['買い期待度基礎値'].astype(float)
+    )
+    order=tiebreak.rank(method='first',ascending=False).astype(int)
     total=len(result)
     pct=(total-order)/(max(total-1,1))
     raw_min=float(raw_bet.min()); raw_max=float(raw_bet.max())
     raw_norm=(raw_bet-raw_min)/(raw_max-raw_min) if raw_max>raw_min else pd.Series(0.5,index=result.index)
     display_score=(38 + pct*52 + raw_norm*8).clip(0,98.7)
-    result['買い期待度基礎値']=result['BET期待値'].astype(float).round(1)
     result['BET期待値']=display_score.round(1)
 
+    conf_floor=float(raw_bet.quantile(0.25)) if total else 0.0
     grades=[]
     for i,row in result.iterrows():
         rk=int(order.loc[i]); conf=float(row['自信度']); chaos=float(row['荒れ度'])
-        if rk<=min(2,total) and conf>=62 and chaos<=70:
+        if rk<=min(2,total):
             g='S'
-        elif rk<=min(5,total) and conf>=55 and chaos<=75:
+        elif rk<=min(5,total):
             g='A'
-        elif rk<=max(8,int(total*.35)) and conf>=48:
+        elif rk<=max(8,int(total*.35)):
             g='B'
         else:
             g='C'
-        # 絶対条件を満たさない上位も降格
-        if g in ('S','A') and (conf<55 or chaos>75):
-            g='B' if conf>=48 else 'C'
+        # 降格は「当日下位かつ大荒れ」など明らかな破綻時のみ。S/A枠を消さない。
+        if g=='S' and (chaos>=85 or conf < max(35.0, conf_floor - 15)):
+            g='A'
+        if g=='A' and (chaos>=90 or conf < max(30.0, conf_floor - 20)):
+            g='B'
         grades.append(g)
     result['勝負ランク']=grades
     result['BET判定']=result['勝負ランク'].map({'S':'今日の勝負','A':'買い候補','B':'オッズ次第','C':'見送り'})
