@@ -135,10 +135,7 @@ def stars_for_score(score) -> str:
 
 
 def _count_past_races(record: dict) -> int:
-    for key in ('本命データ件数', 'データ件数'):
-        v = safe_int(record.get(key), -1)
-        if v >= 0:
-            return min(5, v)
+    """本命の過去走件数。CSVの 0 を盲信せず、着順列を優先して数える。"""
     n = 0
     for i in range(1, 6):
         v = record.get(f'着順{i}')
@@ -148,14 +145,21 @@ def _count_past_races(record: dict) -> int:
         if re.search(r'\d', s):
             n += 1
     if n:
-        return n
-    # predictions CSV に着順が無い場合は理由から推定
+        return min(5, n)
+    for key in ('本命データ件数', 'データ件数'):
+        if key not in record or record.get(key) in (None, '', '—', 'なし'):
+            continue
+        v = safe_int(record.get(key), None)
+        if v is None:
+            continue
+        if v > 0:
+            return min(5, v)
+        # 明示 0 は「履歴なし」として 0 を返す（後段で期待値を出さない）
+        return 0
     reasons = str(record.get('本命理由') or '')
-    if 'サンプル少' in reasons:
-        return 1
-    if '履歴少' in reasons:
-        return 2
-    return 3
+    if 'サンプル少' in reasons or '履歴少' in reasons:
+        return 0
+    return 0
 
 
 def _main_pick_card(record: dict) -> dict:
@@ -836,10 +840,12 @@ def _edge_take_rate(
     implied: float | None = None,
 ) -> float:
     """AIが主張するエッジのうち、期待値に取り込む割合（0〜0.62）。"""
+    # n=0 のとき take が 0→下限0.04 に張り付き、期待値が全部100%付近になるのを防ぐ
+    sample = min(1.0, max(0.0, n) / 3.5) if n > 0 else 0.0
     take = (
         (conf / 100.0) ** 1.15
         * (max(8.0, repro) / 100.0) ** 0.65
-        * min(1.0, n / 3.5)
+        * sample
         * (0.50 + 0.50 * apt / 100.0)
     )
     # 大穴は推定誤差が大きいのでさらに抑制
@@ -861,6 +867,9 @@ def _edge_take_rate(
         take *= 0.72
     if ai_p is not None and implied is not None and implied > 0:
         take *= _popular_overbet_factor(market_pop, market, ai_p, implied)
+    # 履歴ゼロは take=0（下限0.04に落とさない＝偽の100%期待値を作らない）
+    if n <= 0 or sample <= 0:
+        return 0.0
     return _clamp(take, 0.04, 0.62)
 
 
@@ -935,9 +944,28 @@ def score_horse_ev(
     else:
         return empty
 
+    # 過去走ゼロだと take が下限張り付きで全部 99〜101% に見える。期待値は出さない。
+    if int(n or 0) <= 0:
+        implied = 1.0 / market
+        return {
+            **empty,
+            '期待値コメント': 'データ不足',
+            '市場暗示勝率': round(implied * 100, 1),
+            'AI勝率採用': round(ai_p * 100, 1),
+            'ブレンド係数': 0.0,
+        }
+
     implied = 1.0 / market  # 100% EV の基準（控除は別途信頼度で織り込み）
     ai_eff = _claimable_ai_prob(ai_p, implied, conf, repro, n, market_pop, market)
     take = _edge_take_rate(conf, repro, n, apt, market, reasons, market_pop, ai_eff, implied)
+    if take <= 0:
+        return {
+            **empty,
+            '期待値コメント': 'データ不足',
+            '市場暗示勝率': round(implied * 100, 1),
+            'AI勝率採用': round(ai_eff * 100, 1),
+            'ブレンド係数': 0.0,
+        }
     edge_p = ai_eff - implied
     adj_p = implied + edge_p * take
     adj_p = _clamp(adj_p, 0.002, 0.55)
