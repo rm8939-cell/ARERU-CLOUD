@@ -895,11 +895,12 @@ class NetkeibaClient:
 
     def past_five_for_score(self, history: list[dict], before_date: str) -> dict:
         """対象日より前の直近5走の着順/人気/場/レース名を score 用列に変換。"""
-        target = before_date.replace("/", "-")
+        target = _history_date_iso(before_date)
         past = []
         for h in history:
-            d = str(h.get("年月日", "")).replace("/", "-")
-            if not d or d >= target:
+            # 年月日が「2026年11月28日」形式だと文字列比較で全部スキップされるため ISO に正規化
+            d = _history_date_iso(h.get("日付") or h.get("年月日") or "")
+            if not d or not target or d >= target:
                 continue
             past.append(h)
             if len(past) >= 5:
@@ -930,6 +931,22 @@ class NetkeibaClient:
                 out[f"着差{i}"] = ""
                 out[f"馬場{i}"] = ""
         return out
+
+
+def _history_date_iso(value) -> str:
+    """戦績日付を YYYY-MM-DD に正規化。比較用（空なら ''）。"""
+    s = str(value or "").strip().replace("/", "-")
+    if not s:
+        return ""
+    m = re.search(r"(\d{4})[年\-/](\d{1,2})[月\-/](\d{1,2})", s)
+    if not m:
+        m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if not m:
+        return ""
+    try:
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    except Exception:
+        return ""
 
 
 def _num_or_blank(v) -> str:
