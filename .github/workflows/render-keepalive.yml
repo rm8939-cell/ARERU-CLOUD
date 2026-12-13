@@ -1,0 +1,61 @@
+# Render Free のアイドルスリープ（約15分無通信で停止）を防ぐ。
+# /healthz で起こし、主要画面を叩いて HTML キャッシュを温める。
+# 間隔は 10 分（スリープ閾値より短く、Actions 実行回数も抑える）。
+name: Render keep-alive
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Wake healthz and warm pages
+        env:
+          APP_URL: ${{ secrets.RENDER_APP_URL }}
+        run: |
+          set -euo pipefail
+          BASE="${APP_URL:-https://areru-cloud.onrender.com}"
+          BASE="${BASE%/}"
+          echo "keep-alive base=${BASE} utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          ok=0
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -sS -o /tmp/healthz.json -w "%{http_code}" --max-time 90 \
+              "${BASE}/healthz?warm=1" || echo "000")
+            echo "healthz_try=${i} http=${code}"
+            if [ "$code" = "200" ]; then
+              ok=1
+              break
+            fi
+            sleep 15
+          done
+          if [ "$ok" != "1" ]; then
+            echo "ERROR: healthz did not return 200"
+            cat /tmp/healthz.json || true
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          with open("/tmp/healthz.json", encoding="utf-8") as f:
+              h = json.load(f)
+          print("commit=", h.get("commit"))
+          print("today=", h.get("today"), "latest_pred=", h.get("latest_pred_date"))
+          print("warm=", h.get("warm"))
+          PY
+
+          # 主要画面を外部から温める（プロセス内 warm と二重でも害はなく、
+          # スリープ直後の初回表示を短くする）
+          for path in \
+            "/" \
+            "/?source=jra&mode=predict" \
+            "/?source=nar&mode=predict"
+          do
+            code=$(curl -sS -o /tmp/warm.html -w "%{http_code}" --max-time 120 \
+              "${BASE}${path}" || echo "000")
+            bytes=$(wc -c </tmp/warm.html 2>/dev/null || echo 0)
+            echo "warm path=${path} http=${code} bytes=${bytes}"
+          done
