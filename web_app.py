@@ -94,7 +94,8 @@ _PAGE_CACHE_LOCK=threading.Lock()
 _PREP_CACHE_MAX=16
 _HTML_CACHE_MAX=48
 _DF_CACHE_MAX=12
-_PAGE_WARM_STARTED=False
+_PAGE_WARM_RUNNING=False
+_PAGE_WARM_LAST_TS=0.0
 _PAGE_WARM_LOCK=threading.Lock()
 # predictions_YYYY-MM-DD.csv に含まれる source。(path, mtime, size) キーなので
 # 中身が変わったファイルだけ読み直せばよい。日付ファイルは増える一方なので、
@@ -332,26 +333,102 @@ def _url_html_cache_key():
     )
 
 
-def _kick_page_warm() -> None:
-    """healthz はブロックせず、デフォルト画面を裏で組み立ててキャッシュする。"""
-    global _PAGE_WARM_STARTED
-    if not str(os.environ.get('ARERU_WARM_PAGE') or '1').strip().lower() in ('1', 'true', 'yes'):
-        return
+def _page_warm_urls() -> list:
+    """起動直後・keep-alive で先に温める URL（予想ロジックは変えない）。"""
+    from urllib.parse import quote
+
+    urls = [
+        '/',
+        '/?source=jra&mode=predict',
+        '/?source=nar&mode=predict',
+    ]
+    try:
+        today = _today_jst()
+        for source in ('jra', 'nar'):
+            day = today if _nar_pred_ready(today, source) else (
+                _latest_ready_pred_date(source, on_or_before=today) or ''
+            )
+            if not day:
+                continue
+            pred = ARCH / f'predictions_{day}.csv'
+            if not pred.exists():
+                continue
+            light = _read_predictions_for_venue_picker(pred, source)
+            meetings = _venue_meetings(light)
+            if not meetings:
+                continue
+            venue = str(meetings[0].get('name') or '').strip()
+            if not venue:
+                continue
+            hist = '&history=1' if day < today else ''
+            urls.append(
+                f'/?source={source}&mode=predict&date={day}'
+                f'&venue={quote(venue)}{hist}'
+            )
+    except Exception as e:
+        print(f'[warm] venue urls skip: {e}', flush=True)
+    out = []
+    seen = set()
+    for u in urls:
+        if u in seen:
+            continue
+        seen.add(u)
+        out.append(u)
+    return out
+
+
+def _kick_page_warm(*, force: bool = False) -> bool:
+    """healthz はブロックせず、主要画面を裏で組み立てて HTML キャッシュを温める。
+
+    keep-alive（約10分）から繰り返し呼ばれる。既定では直近ウォームから
+    ARERU_WARM_INTERVAL_SEC（既定480秒）以内なら再実行しない。
+    """
+    global _PAGE_WARM_RUNNING, _PAGE_WARM_LAST_TS
+    if str(os.environ.get('ARERU_WARM_PAGE') or '1').strip().lower() not in (
+        '1', 'true', 'yes',
+    ):
+        return False
+    try:
+        interval = float(os.environ.get('ARERU_WARM_INTERVAL_SEC') or '480')
+    except ValueError:
+        interval = 480.0
+    now = time.time()
     with _PAGE_WARM_LOCK:
-        if _PAGE_WARM_STARTED:
-            return
-        _PAGE_WARM_STARTED=True
+        if _PAGE_WARM_RUNNING:
+            return False
+        if (
+            not force
+            and _PAGE_WARM_LAST_TS
+            and (now - _PAGE_WARM_LAST_TS) < interval
+        ):
+            return False
+        _PAGE_WARM_RUNNING = True
 
     def _body():
-        global _PAGE_WARM_STARTED
+        global _PAGE_WARM_RUNNING, _PAGE_WARM_LAST_TS
         try:
+            urls = _page_warm_urls()
             with app.test_client() as c:
-                c.get('/')
+                for u in urls:
+                    try:
+                        t0 = time.perf_counter()
+                        resp = c.get(u)
+                        ms = (time.perf_counter() - t0) * 1000.0
+                        print(
+                            f'[warm] {u} status={resp.status_code} {ms:.0f}ms',
+                            flush=True,
+                        )
+                    except Exception as e:
+                        print(f'[warm] fail {u}: {e}', flush=True)
+            _PAGE_WARM_LAST_TS = time.time()
         except Exception as e:
             print(f'[warm] skip: {e}', flush=True)
+        finally:
             with _PAGE_WARM_LOCK:
-                _PAGE_WARM_STARTED=False
+                _PAGE_WARM_RUNNING = False
+
     threading.Thread(target=_body, daemon=True, name='areru-page-warm').start()
+    return True
 
 
 def _perf_start() -> float:
@@ -1275,7 +1352,7 @@ def _jra_main_tickets(race: dict) -> list:
 
 def _clear_runtime_caches():
     """runners / predictions 更新後に日付・検証キャッシュを捨てる。"""
-    global _PAGE_WARM_STARTED
+    global _PAGE_WARM_LAST_TS
     with _PAGE_CACHE_LOCK:
         _DATES_CACHE.clear()
         _VERIFY_CACHE.clear()
@@ -1289,7 +1366,8 @@ def _clear_runtime_caches():
         _PAGE_HTML_CACHE.clear()
         _PRED_DF_CACHE.clear()
         _SCORES_DF_CACHE.clear()
-        _PAGE_WARM_STARTED=False
+        # 次の healthz / keep-alive で再ウォームさせる
+        _PAGE_WARM_LAST_TS = 0.0
 
 
 def _clear_runtime_caches_logged(source: str, date_str: str = '', *, actor: str = 'pipeline') -> None:
@@ -6399,7 +6477,10 @@ def healthz():
     pandas で CSV 本文を開かない。重い / 描画と独立して 200 を返す必要がある。
     """
     today = _today_jst()
-    _kick_page_warm()
+    force_warm = str(request.args.get('warm') or '').strip().lower() in (
+        '1', 'true', 'yes',
+    )
+    warm_scheduled = _kick_page_warm(force=force_warm)
     latest_date = ''
     latest_mtime = ''
     try:
@@ -6425,6 +6506,11 @@ def healthz():
         'pid': os.getpid(),
         'latest_pred_date': latest_date,
         'latest_pred_mtime': latest_mtime,
+        'warm': {
+            'scheduled': bool(warm_scheduled),
+            'running': bool(_PAGE_WARM_RUNNING),
+            'last_ts': int(_PAGE_WARM_LAST_TS) if _PAGE_WARM_LAST_TS else 0,
+        },
         'today_ready': {
             'nar': today_present,
             'jra': today_present,

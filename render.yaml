@@ -35,3 +35,5 @@ services:
 #   モードは「当日 predictions があるか」で決める（schedule は数時間遅延するため）。
 # 死活監視: .github/workflows/nar-daily.yml が /healthz を叩いて配信データの
 #   最新日付を出力する。重い cron は叩かない。
+# スリープ防止: .github/workflows/render-keepalive.yml が 10 分ごとに
+#   /healthz?warm=1 と主要画面を叩く（Free の約15分アイドル停止対策）。
