@@ -4630,10 +4630,13 @@ def index():
         and re.fullmatch(r'\d{4}-\d{2}-\d{2}', explicit_date)
         and explicit_date < today
     )
+    # JRA は非開催日が多く、直近開催日URLを history なしでも開ける。
+    # 地方はほぼ毎日開催なので、history なしの過去日は当日へ矯正する
+    # （JRA→地方タブ切替で古い日付が持ち越される事故防止）。
     if (
         not allow_past
         and mode == 'predict'
-        and source in ('jra', 'nar')
+        and source == 'jra'
         and explicit_date
         and re.fullmatch(r'\d{4}-\d{2}-\d{2}', explicit_date)
         and explicit_date < today
