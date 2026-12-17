@@ -84,18 +84,41 @@ jobs:
               print("odds")
               raise SystemExit(0)
 
-          # データ主導: 当日 predictions に nar/jra 行があるなら odds、無ければ morning
+          # データ主導: 当日 predictions に nar/jra 行があるなら odds、無ければ morning。
+          # ただし地方 runners の過去5走がほぼ空なら morning に戻す
+          # （履歴なしだと指数が全員 ~36 に張り付く）。
           path = Path("data/predictions_by_date") / f"predictions_{day}.csv"
           if not path.exists() or path.stat().st_size < 64:
               print("morning")
               raise SystemExit(0)
           try:
               import pandas as pd
+              from pathlib import Path as P
               df = pd.read_csv(path, encoding="utf-8-sig", usecols=lambda c: c in ("source", "race_id"))
               srcs = set()
               if "source" in df.columns:
                   srcs = {str(s).lower() for s in df["source"].dropna().unique()}
+              runners_p = P("data/runners.csv")
+              if runners_p.exists() and "nar" in srcs:
+                  rdf = pd.read_csv(
+                      runners_p, encoding="utf-8-sig", low_memory=False, dtype=str,
+                      usecols=lambda c: c in ("日付", "source", "着順1"),
+                  )
+                  rdf["日付"] = rdf["日付"].astype(str).str[:10]
+                  day_mask = rdf["日付"] == day
+                  if "source" in rdf.columns:
+                      nar = rdf[day_mask & (rdf["source"].astype(str).str.lower() == "nar")]
+                  else:
+                      nar = rdf[day_mask]
+                  if len(nar) >= 20 and "着順1" in nar.columns:
+                      s = nar["着順1"].fillna("").astype(str).str.strip()
+                      filled = float((~s.isin(("", "nan", "None"))).mean())
+                      if filled < 0.40:
+                          print("morning")
+                          raise SystemExit(0)
               print("odds" if ("nar" in srcs or "jra" in srcs) else "morning")
+          except SystemExit:
+              raise
           except Exception:
               print("morning")
           PY

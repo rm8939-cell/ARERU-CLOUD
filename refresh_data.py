@@ -46,6 +46,20 @@ def _fast_nar_mode() -> bool:
     return False
 
 
+def _hist_cache_only(fast: bool) -> bool:
+    """FAST でも履歴ネット取得は既定で行う（指数フラット防止）。
+
+    明示的に ARERU_HIST_CACHE_ONLY=1 のときだけキャッシュ欠落を空履歴にする。
+    """
+    flag = str(os.environ.get("ARERU_HIST_CACHE_ONLY") or "").strip().lower()
+    if flag in ("1", "true", "yes"):
+        return True
+    if flag in ("0", "false", "no"):
+        return False
+    # 未設定: FAST でもネット取得する（GHA 本生成の正）。Render で省略したいときだけ明示フラグ。
+    return False
+
+
 def _pipe_src(source: str = "") -> str:
     s = str(source or os.environ.get("ARERU_PIPELINE_SOURCE") or "nar").strip().lower()
     return s if s in ("nar", "jra") else "nar"
@@ -420,15 +434,17 @@ def build_date_runners(
                         flush=True,
                     )
                     race_rows = []
+                    hist_cache_only = _hist_cache_only(fast)
                     for e in entries:
                         t_hist = time.perf_counter()
                         try:
-                            # FAST: キャッシュのみ（ネット取得しない）→ Render時間内完了
+                            # 履歴欠落は指数が全員 ~36 に張り付く主因。
+                            # FAST でも既定はネット取得（ARERU_HIST_CACHE_ONLY=1 のときだけ省略）。
                             hist = (
                                 client.fetch_horse_history(
                                     e["horse_id"],
                                     use_cache=True,
-                                    cache_only=fast,
+                                    cache_only=hist_cache_only,
                                 )
                                 if e.get("horse_id") else []
                             )
