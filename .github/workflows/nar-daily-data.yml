@@ -85,7 +85,7 @@ jobs:
               raise SystemExit(0)
 
           # データ主導: 当日 predictions に nar/jra 行があるなら odds、無ければ morning。
-          # ただし地方 runners の過去5走がほぼ空なら morning に戻す
+          # ただし runners の過去5走がほぼ空なら morning に戻す
           # （履歴なしだと指数が全員 ~36 に張り付く）。
           path = Path("data/predictions_by_date") / f"predictions_{day}.csv"
           if not path.exists() or path.stat().st_size < 64:
@@ -99,23 +99,25 @@ jobs:
               if "source" in df.columns:
                   srcs = {str(s).lower() for s in df["source"].dropna().unique()}
               runners_p = P("data/runners.csv")
-              if runners_p.exists() and "nar" in srcs:
+              need_hist = srcs & {"nar", "jra"}
+              if runners_p.exists() and need_hist:
                   rdf = pd.read_csv(
                       runners_p, encoding="utf-8-sig", low_memory=False, dtype=str,
                       usecols=lambda c: c in ("日付", "source", "着順1"),
                   )
                   rdf["日付"] = rdf["日付"].astype(str).str[:10]
                   day_mask = rdf["日付"] == day
-                  if "source" in rdf.columns:
-                      nar = rdf[day_mask & (rdf["source"].astype(str).str.lower() == "nar")]
-                  else:
-                      nar = rdf[day_mask]
-                  if len(nar) >= 20 and "着順1" in nar.columns:
-                      s = nar["着順1"].fillna("").astype(str).str.strip()
-                      filled = float((~s.isin(("", "nan", "None"))).mean())
-                      if filled < 0.40:
-                          print("morning")
-                          raise SystemExit(0)
+                  for src in sorted(need_hist):
+                      if "source" in rdf.columns:
+                          sub = rdf[day_mask & (rdf["source"].astype(str).str.lower() == src)]
+                      else:
+                          sub = rdf[day_mask]
+                      if len(sub) >= 20 and "着順1" in sub.columns:
+                          s = sub["着順1"].fillna("").astype(str).str.strip()
+                          filled = float((~s.isin(("", "nan", "None"))).mean())
+                          if filled < 0.40:
+                              print("morning")
+                              raise SystemExit(0)
               print("odds" if ("nar" in srcs or "jra" in srcs) else "morning")
           except SystemExit:
               raise
@@ -214,8 +216,8 @@ jobs:
             echo "No runners for ${TODAY}; skip predict (休催日)"
             exit 0
           fi
-          # 地方の過去5走が空だと指数が全員~36になる。refresh 後に必ず埋める。
-          python scripts/refetch_nar_history.py "${TODAY}" --sleep 0.08 || echo "NAR hist refetch soft-fail"
+          # 過去5走が空だと指数が全員~36になる。refresh 後に中央・地方とも埋める。
+          python scripts/refetch_runners_history.py "${TODAY}" --source all --sleep 0.08 || echo "hist refetch soft-fail"
           python - <<'PY'
           import os
           import pandas as pd
@@ -223,16 +225,20 @@ jobs:
           rdf = pd.read_csv("data/runners.csv", encoding="utf-8-sig", low_memory=False, dtype=str)
           rdf["日付"] = rdf["日付"].astype(str).str[:10]
           day_mask = rdf["日付"] == day
-          if "source" in rdf.columns:
-              nar = rdf[day_mask & (rdf["source"].astype(str).str.lower() == "nar")]
-          else:
-              nar = rdf[day_mask]
-          if len(nar) >= 20 and "着順1" in nar.columns:
-              s = nar["着順1"].fillna("").astype(str).str.strip()
+          for src in ("nar", "jra"):
+              if "source" in rdf.columns:
+                  sub = rdf[day_mask & (rdf["source"].astype(str).str.lower() == src)]
+              else:
+                  sub = rdf[day_mask]
+              if len(sub) < 20 or "着順1" not in sub.columns:
+                  continue
+              s = sub["着順1"].fillna("").astype(str).str.strip()
               filled = float((~s.isin(("", "nan", "None"))).mean())
-              print(f"NAR hist fill after refetch: {filled:.1%} rows={len(nar)}")
+              print(f"{src.upper()} hist fill after refetch: {filled:.1%} rows={len(sub)}")
               if filled < 0.40:
-                  raise SystemExit(f"NAR history still empty ({filled:.1%}); refuse flat-index predict")
+                  raise SystemExit(
+                      f"{src.upper()} history still empty ({filled:.1%}); refuse flat-index predict"
+                  )
           PY
           python replay_predict.py "${TODAY}"
           test -s "data/predictions_by_date/predictions_${TODAY}.csv"
@@ -338,6 +344,7 @@ jobs:
             echo "No runners for next-day ${BUILD_NEXT_DAY}; skip predict"
             exit 0
           fi
+          python scripts/refetch_runners_history.py "${BUILD_NEXT_DAY}" --source all --sleep 0.08 || echo "next-day hist refetch soft-fail"
           python replay_predict.py "${BUILD_NEXT_DAY}"
           test -s "data/predictions_by_date/predictions_${BUILD_NEXT_DAY}.csv"
           python - <<'PY'
