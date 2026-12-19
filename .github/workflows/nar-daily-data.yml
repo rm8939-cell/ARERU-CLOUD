@@ -195,7 +195,7 @@ jobs:
             exit 0
           fi
 
-          # morning: 開催取得 → 予想本生成
+          # morning: 開催取得 → 地方履歴埋め → 予想本生成
           python refresh_data.py --dates "${TODAY}" --source nar --skip-predict || echo "NAR refresh soft-fail"
           python refresh_data.py --dates "${TODAY}" --source jra --skip-predict || echo "JRA refresh soft-fail"
           if ! python - <<'PY'
@@ -214,6 +214,26 @@ jobs:
             echo "No runners for ${TODAY}; skip predict (休催日)"
             exit 0
           fi
+          # 地方の過去5走が空だと指数が全員~36になる。refresh 後に必ず埋める。
+          python scripts/refetch_nar_history.py "${TODAY}" --sleep 0.08 || echo "NAR hist refetch soft-fail"
+          python - <<'PY'
+          import os
+          import pandas as pd
+          day = os.environ["TODAY"]
+          rdf = pd.read_csv("data/runners.csv", encoding="utf-8-sig", low_memory=False, dtype=str)
+          rdf["日付"] = rdf["日付"].astype(str).str[:10]
+          day_mask = rdf["日付"] == day
+          if "source" in rdf.columns:
+              nar = rdf[day_mask & (rdf["source"].astype(str).str.lower() == "nar")]
+          else:
+              nar = rdf[day_mask]
+          if len(nar) >= 20 and "着順1" in nar.columns:
+              s = nar["着順1"].fillna("").astype(str).str.strip()
+              filled = float((~s.isin(("", "nan", "None"))).mean())
+              print(f"NAR hist fill after refetch: {filled:.1%} rows={len(nar)}")
+              if filled < 0.40:
+                  raise SystemExit(f"NAR history still empty ({filled:.1%}); refuse flat-index predict")
+          PY
           python replay_predict.py "${TODAY}"
           test -s "data/predictions_by_date/predictions_${TODAY}.csv"
           python - <<'PY'
