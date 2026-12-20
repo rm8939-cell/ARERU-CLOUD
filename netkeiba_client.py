@@ -848,7 +848,13 @@ class NetkeibaClient:
         cache_path = CACHE / f"{horse_id}.json"
         if use_cache and cache_path.exists():
             try:
-                return normalize_history_rows(json.loads(cache_path.read_text(encoding="utf-8")))
+                cached = normalize_history_rows(
+                    json.loads(cache_path.read_text(encoding="utf-8"))
+                )
+                # 空配列キャッシュは毒（一度失敗すると永久に空履歴→指数~36）。
+                # 中身があるときだけキャッシュヒットとみなす。
+                if cached:
+                    return cached
             except Exception:
                 pass
         if cache_only:
@@ -890,7 +896,15 @@ class NetkeibaClient:
                     if 0 <= idx < len(cells):
                         row[key] = cells[idx]
                 hist.append(normalize_history_row(row))
-        cache_path.write_text(json.dumps(hist, ensure_ascii=False), encoding="utf-8")
+        if hist:
+            cache_path.write_text(json.dumps(hist, ensure_ascii=False), encoding="utf-8")
+        else:
+            # 空結果はキャッシュしない。既存の空ファイルも削除して再取得を許す。
+            try:
+                if cache_path.exists():
+                    cache_path.unlink()
+            except Exception:
+                pass
         return hist
 
     def past_five_for_score(self, history: list[dict], before_date: str) -> dict:

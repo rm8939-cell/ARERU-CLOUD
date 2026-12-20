@@ -129,6 +129,12 @@ def refetch_dates(
                         print(f"  ⚠️ hist fail {name}: {e_hist}", flush=True)
                         hist = []
                     score = client.past_five_for_score(hist, day)
+                    # 空ペイロードは書き込まない（埋まった履歴を消さない）
+                    if not any(
+                        str(score.get(f"着順{i}") or "").strip() not in ("", "nan", "None")
+                        for i in range(1, 6)
+                    ):
+                        continue
                     updates[(str(rid), name)] = {k: score.get(k, "") for k in PAST_KEYS}
                 if i % 5 == 0 or i == len(race_ids):
                     print(
@@ -142,16 +148,23 @@ def refetch_dates(
                     runners[k] = runners[k].astype(object)
 
             updated = 0
+            skipped_empty = 0
             for idx in runners.index[mask]:
                 rid = str(runners.at[idx, "race_id"] or "")
                 name = str(runners.at[idx, "馬名"] or "").strip()
                 payload = updates.get((rid, name))
                 if not payload:
+                    skipped_empty += 1
                     continue
                 for k, v in payload.items():
                     if k in runners.columns:
                         runners.at[idx, k] = "" if v is None else v
                 updated += 1
+            if skipped_empty:
+                print(
+                    f"  ♻️ skip empty overwrite: {skipped_empty} (kept existing hist)",
+                    flush=True,
+                )
 
             after = _hist_fill_rate(runners.loc[mask])
             print(
