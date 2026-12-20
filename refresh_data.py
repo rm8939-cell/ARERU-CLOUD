@@ -115,6 +115,33 @@ RUNNER_COLS = [
     "単勝オッズ", "人気", "オッズ更新日時", "source",
 ]
 
+# 過去5走列。空の取得結果で埋まった履歴を消すと指数が全員 ~36 になる。
+PAST_HIST_COLS = [
+    *(f"着順{i}" for i in range(1, 6)),
+    *(f"人気{i}" for i in range(1, 6)),
+    *(f"場{i}" for i in range(1, 6)),
+    *(f"レース名{i}" for i in range(1, 6)),
+    *(f"タイム{i}" for i in range(1, 6)),
+    *(f"着差{i}" for i in range(1, 6)),
+    *(f"馬場{i}" for i in range(1, 6)),
+]
+
+
+def _cell_nonempty(v) -> bool:
+    s = str(v if v is not None else "").strip()
+    return s not in ("", "nan", "None", "NaN")
+
+
+def _row_hist_filled(row) -> bool:
+    """着順1-5 のいずれかが入っていれば履歴あり。"""
+    try:
+        for i in range(1, 6):
+            if _cell_nonempty(row.get(f"着順{i}") if hasattr(row, "get") else row[f"着順{i}"]):
+                return True
+    except Exception:
+        return False
+    return False
+
 
 def _rss_mb() -> float:
     """自プロセス RSS (MB)。ログ用。失敗時は -1。"""
@@ -720,12 +747,63 @@ def refresh_odds_for_dates(
     return _normalize_runners(df)
 
 
+def _preserve_past_hist(base: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
+    """new の過去走が空で base に埋まっている場合、過去走列だけ base を残す。
+
+    refresh の途中失敗・空キャッシュで指数が全員 ~36 に戻るのを防ぐ。
+    """
+    if base is None or base.empty or new is None or new.empty:
+        return new
+    if "race_id" not in base.columns or "馬名" not in base.columns:
+        return new
+    if "race_id" not in new.columns or "馬名" not in new.columns:
+        return new
+
+    hist_cols = [c for c in PAST_HIST_COLS if c in base.columns and c in new.columns]
+    if not hist_cols:
+        return new
+
+    base_map: dict[tuple[str, str], dict] = {}
+    for _, row in base.iterrows():
+        if not _row_hist_filled(row):
+            continue
+        key = (str(row.get("race_id") or ""), str(row.get("馬名") or "").strip())
+        if not key[0] or not key[1]:
+            continue
+        base_map[key] = {c: row.get(c, "") for c in hist_cols}
+
+    if not base_map:
+        return new
+
+    new = new.copy()
+    for c in hist_cols:
+        new[c] = new[c].astype(object)
+
+    preserved = 0
+    for idx in new.index:
+        if _row_hist_filled(new.loc[idx]):
+            continue
+        key = (str(new.at[idx, "race_id"] or ""), str(new.at[idx, "馬名"] or "").strip())
+        payload = base_map.get(key)
+        if not payload:
+            continue
+        for c, v in payload.items():
+            new.at[idx, c] = "" if v is None else v
+        preserved += 1
+    if preserved:
+        print(f"♻️  過去走を既存から保全: {preserved}頭", flush=True)
+    return new
+
+
 def merge_runners(base: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
     """同一 race_id を差し替え（JRA/NAR 同日混在でも他ソースを消さない）。
 
     重要: 重複除去は (race_id, 馬番) ではなく (race_id, 馬名)。
     馬番未採番/空文字の出走を (race_id, 馬番='') でまとめると
     1レース1頭に潰れ、印・馬券候補が消える。
+
+    また new の過去5走が空でも、base に埋まっていれば過去走列は消さない
+    （指数フラット再発防止）。
     """
     if new.empty:
         return base
@@ -753,6 +831,8 @@ def merge_runners(base: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
             new = new[new["race_id"].astype(str).isin(safe_ids)].copy()
         if new.empty:
             return base
+        # 差し替え前に過去走を保全（空取得で埋まった履歴を消さない）
+        new = _preserve_past_hist(base, new)
         drop_ids = set(new["race_id"].astype(str))
         keep = base[~base["race_id"].astype(str).isin(drop_ids)]
         out = pd.concat([keep, new], ignore_index=True)
