@@ -35,6 +35,12 @@ NAR_VENUE_CODES = {
 VENUE_CODES = {**JRA_VENUE_CODES, **NAR_VENUE_CODES}
 _VENUE_NAME_SET = set(VENUE_CODES.values())
 
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/120.0.0.0 Safari/537.36"
+)
+
 # 戦績1行の既存キー（旧キャッシュもこの並び）
 HISTORY_BASE_KEYS = (
     "年月日", "場", "レース", "レース名", "頭数", "人気", "着順",
@@ -224,8 +230,8 @@ def cached_race_list_cards(yyyymmdd: str, source: str = "jra") -> dict:
             url,
             timeout=8,
             headers={
-                "User-Agent": "Mozilla/5.0 (compatible; ARERU-CLOUD/1.0)",
-                "Accept-Language": "ja,en;q=0.8",
+                "User-Agent": _BROWSER_UA,
+                "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
             },
         )
         r.raise_for_status()
@@ -249,33 +255,62 @@ class NetkeibaClient:
     def __init__(self, sleep: float = 0.25):
         self.session = requests.Session()
         self.session.headers.update({
-            "User-Agent": "Mozilla/5.0 (compatible; ARERU-CLOUD/1.0)",
-            "Accept-Language": "ja,en;q=0.8",
+            "User-Agent": _BROWSER_UA,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
         })
         self.sleep = sleep
 
     def _get(self, url: str, encoding: Optional[str] = None) -> BeautifulSoup:
-        try:
-            r = self.session.get(url, timeout=40)
-        except Exception as e:
-            print(f"[netkeiba-api] GET失敗 url={url} err={type(e).__name__}: {e}", flush=True)
-            raise
-        code = int(getattr(r, "status_code", 0) or 0)
-        if code == 404:
-            print(f"[netkeiba-api] 404 Not Found url={url}", flush=True)
-            r.raise_for_status()
-        if code >= 500:
-            print(f"[netkeiba-api] {code} ServerError url={url} body={r.text[:180]!r}", flush=True)
-            r.raise_for_status()
-        try:
-            r.raise_for_status()
-        except Exception as e:
-            print(
-                f"[netkeiba-api] HTTP失敗 status={code} url={url} "
-                f"err={type(e).__name__}: {e}",
-                flush=True,
-            )
-            raise
+        # GHA 等で db.netkeiba が 403 を返すことがあるため、403/429/5xx は短い再試行。
+        last_err: Exception | None = None
+        r = None
+        for attempt in range(1, 5):
+            try:
+                # db 系は Referer を付けると通りやすいことがある
+                headers = {}
+                if "db.netkeiba.com" in url:
+                    headers["Referer"] = "https://db.netkeiba.com/"
+                r = self.session.get(url, timeout=40, headers=headers or None)
+            except Exception as e:
+                last_err = e
+                print(
+                    f"[netkeiba-api] GET失敗 attempt={attempt}/4 url={url} "
+                    f"err={type(e).__name__}: {e}",
+                    flush=True,
+                )
+                time.sleep(min(8.0, self.sleep * (2 ** attempt) + 0.5))
+                continue
+            code = int(getattr(r, "status_code", 0) or 0)
+            if code == 404:
+                print(f"[netkeiba-api] 404 Not Found url={url}", flush=True)
+                r.raise_for_status()
+            if code in (403, 429) or code >= 500:
+                print(
+                    f"[netkeiba-api] {code} retryable url={url} attempt={attempt}/4",
+                    flush=True,
+                )
+                last_err = requests.HTTPError(f"{code} for url: {url}", response=r)
+                # 403 連打は即 BAN を悪化させるので待ちを長めに
+                time.sleep(min(20.0, 1.5 * (2 ** attempt) + self.sleep))
+                continue
+            try:
+                r.raise_for_status()
+            except Exception as e:
+                print(
+                    f"[netkeiba-api] HTTP失敗 status={code} url={url} "
+                    f"err={type(e).__name__}: {e}",
+                    flush=True,
+                )
+                raise
+            break
+        else:
+            if last_err is not None:
+                raise last_err
+            raise RuntimeError(f"GET failed url={url}")
+
         if encoding:
             r.encoding = encoding
         else:
@@ -291,6 +326,7 @@ class NetkeibaClient:
                 r.encoding = r.apparent_encoding or "utf-8"
         # HTML変更っぽい応答を検知
         body = r.text or ""
+        code = int(getattr(r, "status_code", 0) or 0)
         if len(body) < 80 or ("<html" not in body.lower() and "race_id" not in body):
             print(
                 f"[netkeiba-api] 応答異常(HTML変更の可能性) status={code} "
