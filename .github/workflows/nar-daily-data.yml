@@ -217,14 +217,18 @@ jobs:
             exit 0
           fi
           # 過去5走が空だと指数が全員~36になる。refresh 後に中央・地方とも埋める。
-          python scripts/refetch_runners_history.py "${TODAY}" --source all --sleep 0.08 || echo "hist refetch soft-fail"
+          # GHA IP は db.netkeiba で 403 が出やすいので sleep を長めに
+          python scripts/refetch_runners_history.py "${TODAY}" --source all --sleep 0.25 || echo "hist refetch soft-fail"
+          rm -f /tmp/skip_flat_predict
           python - <<'PY'
           import os
+          from pathlib import Path
           import pandas as pd
           day = os.environ["TODAY"]
           rdf = pd.read_csv("data/runners.csv", encoding="utf-8-sig", low_memory=False, dtype=str)
           rdf["日付"] = rdf["日付"].astype(str).str[:10]
           day_mask = rdf["日付"] == day
+          skip = False
           for src in ("nar", "jra"):
               if "source" in rdf.columns:
                   sub = rdf[day_mask & (rdf["source"].astype(str).str.lower() == src)]
@@ -236,10 +240,21 @@ jobs:
               filled = float((~s.isin(("", "nan", "None"))).mean())
               print(f"{src.upper()} hist fill after refetch: {filled:.1%} rows={len(sub)}")
               if filled < 0.40:
-                  raise SystemExit(
-                      f"{src.upper()} history still empty ({filled:.1%}); refuse flat-index predict"
+                  # 指数フラット予想は作らないが、出走表は後続 Commit に残す
+                  # （GHA の 403 で履歴が空でも開催カードを落とさない）
+                  print(
+                      f"WARN: {src.upper()} history still empty ({filled:.1%}); "
+                      "skip flat-index predict, keep runners",
+                      flush=True,
                   )
+                  skip = True
+          if skip:
+              Path("/tmp/skip_flat_predict").write_text("1", encoding="utf-8")
           PY
+          if [ -f /tmp/skip_flat_predict ]; then
+            echo "Skip predict due to empty history (runners will still commit)"
+            exit 0
+          fi
           python replay_predict.py "${TODAY}"
           test -s "data/predictions_by_date/predictions_${TODAY}.csv"
           python - <<'PY'
@@ -344,7 +359,7 @@ jobs:
             echo "No runners for next-day ${BUILD_NEXT_DAY}; skip predict"
             exit 0
           fi
-          python scripts/refetch_runners_history.py "${BUILD_NEXT_DAY}" --source all --sleep 0.08 || echo "next-day hist refetch soft-fail"
+          python scripts/refetch_runners_history.py "${BUILD_NEXT_DAY}" --source all --sleep 0.25 || echo "next-day hist refetch soft-fail"
           python - <<'PY'
           import os
           import pandas as pd
