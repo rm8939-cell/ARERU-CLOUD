@@ -1,11 +1,11 @@
 {
   "date": "2026-12-27",
-  "sealed_at": "2026-12-26T02:32:13+09:00",
+  "sealed_at": "2026-12-27T04:20:48+09:00",
   "deadline_hour": 8,
   "sources": [
     "jra",
     "nar"
   ],
-  "mode": "morning",
-  "note": "agent_weekend_cards"
+  "mode": "odds",
+  "note": "gha_odds"
 }
