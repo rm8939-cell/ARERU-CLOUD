@@ -1,0 +1,645 @@
+{
+  "scope": {
+    "dates_from": "2026-06-25",
+    "dates_to": "2026-11-23",
+    "n_dates": 12,
+    "n_rows": 3959,
+    "n_races": 365,
+    "note": "Offline reweight of existing factor columns; engine code unchanged."
+  },
+  "baseline_weights": {
+    "performance": 0.28,
+    "upset": 0.24,
+    "consistency": 0.12,
+    "trend": 0.12,
+    "value": 0.14,
+    "context": 0.1
+  },
+  "score_variants_all": [
+    {
+      "period": "all",
+      "variant": "人気",
+      "n": 329,
+      "win_pct": 40.7,
+      "ren_pct": 62.0,
+      "fuku_pct": 72.9,
+      "box4_umaren_cover_pct": 53.2,
+      "box5_sanren_cover_pct": 42.7,
+      "spearman": 0.545
+    },
+    {
+      "period": "all",
+      "variant": "確定オッズ",
+      "n": 329,
+      "win_pct": 40.7,
+      "ren_pct": 62.0,
+      "fuku_pct": 72.9,
+      "box4_umaren_cover_pct": 53.2,
+      "box5_sanren_cover_pct": 42.7,
+      "spearman": 0.545
+    },
+    {
+      "period": "all",
+      "variant": "perf+cons",
+      "n": 281,
+      "win_pct": 29.5,
+      "ren_pct": 45.9,
+      "fuku_pct": 54.8,
+      "box4_umaren_cover_pct": 31.8,
+      "box5_sanren_cover_pct": 26.4,
+      "spearman": 0.376
+    },
+    {
+      "period": "all",
+      "variant": "能力寄り",
+      "n": 281,
+      "win_pct": 28.5,
+      "ren_pct": 43.4,
+      "fuku_pct": 53.7,
+      "box4_umaren_cover_pct": 32.5,
+      "box5_sanren_cover_pct": 22.5,
+      "spearman": 0.374
+    },
+    {
+      "period": "all",
+      "variant": "upset+value除外",
+      "n": 281,
+      "win_pct": 28.5,
+      "ren_pct": 43.4,
+      "fuku_pct": 53.7,
+      "box4_umaren_cover_pct": 32.5,
+      "box5_sanren_cover_pct": 22.5,
+      "spearman": 0.374
+    },
+    {
+      "period": "all",
+      "variant": "perf単独",
+      "n": 281,
+      "win_pct": 27.8,
+      "ren_pct": 45.6,
+      "fuku_pct": 57.3,
+      "box4_umaren_cover_pct": 31.8,
+      "box5_sanren_cover_pct": 24.6,
+      "spearman": 0.379
+    },
+    {
+      "period": "all",
+      "variant": "再配分A",
+      "n": 304,
+      "win_pct": 26.3,
+      "ren_pct": 40.8,
+      "fuku_pct": 49.7,
+      "box4_umaren_cover_pct": 28.7,
+      "box5_sanren_cover_pct": 22.1,
+      "spearman": 0.308
+    },
+    {
+      "period": "all",
+      "variant": "upset除外",
+      "n": 304,
+      "win_pct": 25.0,
+      "ren_pct": 39.8,
+      "fuku_pct": 48.4,
+      "box4_umaren_cover_pct": 31.7,
+      "box5_sanren_cover_pct": 21.1,
+      "spearman": 0.3
+    },
+    {
+      "period": "all",
+      "variant": "value除外",
+      "n": 281,
+      "win_pct": 23.5,
+      "ren_pct": 38.4,
+      "fuku_pct": 48.0,
+      "box4_umaren_cover_pct": 31.4,
+      "box5_sanren_cover_pct": 19.6,
+      "spearman": 0.334
+    },
+    {
+      "period": "all",
+      "variant": "wsum再現",
+      "n": 304,
+      "win_pct": 19.4,
+      "ren_pct": 34.9,
+      "fuku_pct": 43.4,
+      "box4_umaren_cover_pct": 26.1,
+      "box5_sanren_cover_pct": 18.2,
+      "spearman": 0.257
+    },
+    {
+      "period": "all",
+      "variant": "現行指数",
+      "n": 304,
+      "win_pct": 19.4,
+      "ren_pct": 34.9,
+      "fuku_pct": 43.4,
+      "box4_umaren_cover_pct": 26.1,
+      "box5_sanren_cover_pct": 18.2,
+      "spearman": 0.257
+    }
+  ],
+  "period_focus": [
+    {
+      "period": "all",
+      "variant": "perf+cons",
+      "n": 281,
+      "win_pct": 29.5,
+      "ren_pct": 45.9,
+      "fuku_pct": 54.8,
+      "box4_umaren_cover_pct": 31.8,
+      "box5_sanren_cover_pct": 26.4,
+      "spearman": 0.376
+    },
+    {
+      "period": "early",
+      "variant": "perf+cons",
+      "n": 241,
+      "win_pct": 29.9,
+      "ren_pct": 46.5,
+      "fuku_pct": 55.2,
+      "box4_umaren_cover_pct": 32.8,
+      "box5_sanren_cover_pct": 27.9,
+      "spearman": 0.371
+    },
+    {
+      "period": "hist_good",
+      "variant": "perf+cons",
+      "n": 228,
+      "win_pct": 29.4,
+      "ren_pct": 46.9,
+      "fuku_pct": 55.7,
+      "box4_umaren_cover_pct": 30.4,
+      "box5_sanren_cover_pct": 23.8,
+      "spearman": 0.355
+    },
+    {
+      "period": "jra",
+      "variant": "perf+cons",
+      "n": 103,
+      "win_pct": 25.2,
+      "ren_pct": 40.8,
+      "fuku_pct": 47.6,
+      "box4_umaren_cover_pct": 30.4,
+      "box5_sanren_cover_pct": 25.2,
+      "spearman": 0.378
+    },
+    {
+      "period": "late",
+      "variant": "perf+cons",
+      "n": 40,
+      "win_pct": 27.5,
+      "ren_pct": 42.5,
+      "fuku_pct": 52.5,
+      "box4_umaren_cover_pct": 25.6,
+      "box5_sanren_cover_pct": 17.5,
+      "spearman": 0.412
+    },
+    {
+      "period": "nar",
+      "variant": "perf+cons",
+      "n": 178,
+      "win_pct": 32.0,
+      "ren_pct": 48.9,
+      "fuku_pct": 59.0,
+      "box4_umaren_cover_pct": 32.6,
+      "box5_sanren_cover_pct": 27.1,
+      "spearman": 0.375
+    },
+    {
+      "period": "all",
+      "variant": "upset+value除外",
+      "n": 281,
+      "win_pct": 28.5,
+      "ren_pct": 43.4,
+      "fuku_pct": 53.7,
+      "box4_umaren_cover_pct": 32.5,
+      "box5_sanren_cover_pct": 22.5,
+      "spearman": 0.374
+    },
+    {
+      "period": "early",
+      "variant": "upset+value除外",
+      "n": 241,
+      "win_pct": 28.2,
+      "ren_pct": 44.0,
+      "fuku_pct": 54.4,
+      "box4_umaren_cover_pct": 33.6,
+      "box5_sanren_cover_pct": 23.3,
+      "spearman": 0.365
+    },
+    {
+      "period": "hist_good",
+      "variant": "upset+value除外",
+      "n": 228,
+      "win_pct": 28.1,
+      "ren_pct": 43.4,
+      "fuku_pct": 53.5,
+      "box4_umaren_cover_pct": 32.2,
+      "box5_sanren_cover_pct": 20.7,
+      "spearman": 0.349
+    },
+    {
+      "period": "jra",
+      "variant": "upset+value除外",
+      "n": 103,
+      "win_pct": 23.3,
+      "ren_pct": 35.9,
+      "fuku_pct": 45.6,
+      "box4_umaren_cover_pct": 30.4,
+      "box5_sanren_cover_pct": 20.4,
+      "spearman": 0.374
+    },
+    {
+      "period": "late",
+      "variant": "upset+value除外",
+      "n": 40,
+      "win_pct": 30.0,
+      "ren_pct": 40.0,
+      "fuku_pct": 50.0,
+      "box4_umaren_cover_pct": 25.6,
+      "box5_sanren_cover_pct": 17.5,
+      "spearman": 0.425
+    },
+    {
+      "period": "nar",
+      "variant": "upset+value除外",
+      "n": 178,
+      "win_pct": 31.5,
+      "ren_pct": 47.8,
+      "fuku_pct": 58.4,
+      "box4_umaren_cover_pct": 33.7,
+      "box5_sanren_cover_pct": 23.7,
+      "spearman": 0.373
+    },
+    {
+      "period": "all",
+      "variant": "人気",
+      "n": 329,
+      "win_pct": 40.7,
+      "ren_pct": 62.0,
+      "fuku_pct": 72.9,
+      "box4_umaren_cover_pct": 53.2,
+      "box5_sanren_cover_pct": 42.7,
+      "spearman": 0.545
+    },
+    {
+      "period": "early",
+      "variant": "人気",
+      "n": 281,
+      "win_pct": 42.0,
+      "ren_pct": 61.6,
+      "fuku_pct": 71.9,
+      "box4_umaren_cover_pct": 54.6,
+      "box5_sanren_cover_pct": 44.3,
+      "spearman": 0.543
+    },
+    {
+      "period": "hist_good",
+      "variant": "人気",
+      "n": 228,
+      "win_pct": 40.8,
+      "ren_pct": 62.3,
+      "fuku_pct": 73.2,
+      "box4_umaren_cover_pct": 55.1,
+      "box5_sanren_cover_pct": 43.2,
+      "spearman": 0.546
+    },
+    {
+      "period": "jra",
+      "variant": "人気",
+      "n": 120,
+      "win_pct": 32.5,
+      "ren_pct": 55.8,
+      "fuku_pct": 65.8,
+      "box4_umaren_cover_pct": 47.9,
+      "box5_sanren_cover_pct": 34.2,
+      "spearman": 0.515
+    },
+    {
+      "period": "late",
+      "variant": "人気",
+      "n": 48,
+      "win_pct": 33.3,
+      "ren_pct": 64.6,
+      "fuku_pct": 79.2,
+      "box4_umaren_cover_pct": 44.7,
+      "box5_sanren_cover_pct": 33.3,
+      "spearman": 0.557
+    },
+    {
+      "period": "nar",
+      "variant": "人気",
+      "n": 209,
+      "win_pct": 45.5,
+      "ren_pct": 65.6,
+      "fuku_pct": 77.0,
+      "box4_umaren_cover_pct": 56.2,
+      "box5_sanren_cover_pct": 47.6,
+      "spearman": 0.562
+    },
+    {
+      "period": "all",
+      "variant": "再配分A",
+      "n": 304,
+      "win_pct": 26.3,
+      "ren_pct": 40.8,
+      "fuku_pct": 49.7,
+      "box4_umaren_cover_pct": 28.7,
+      "box5_sanren_cover_pct": 22.1,
+      "spearman": 0.308
+    },
+    {
+      "period": "early",
+      "variant": "再配分A",
+      "n": 264,
+      "win_pct": 26.1,
+      "ren_pct": 40.9,
+      "fuku_pct": 49.2,
+      "box4_umaren_cover_pct": 29.5,
+      "box5_sanren_cover_pct": 22.4,
+      "spearman": 0.292
+    },
+    {
+      "period": "hist_good",
+      "variant": "再配分A",
+      "n": 228,
+      "win_pct": 28.1,
+      "ren_pct": 44.7,
+      "fuku_pct": 53.1,
+      "box4_umaren_cover_pct": 30.0,
+      "box5_sanren_cover_pct": 21.1,
+      "spearman": 0.345
+    },
+    {
+      "period": "jra",
+      "variant": "再配分A",
+      "n": 108,
+      "win_pct": 24.1,
+      "ren_pct": 36.1,
+      "fuku_pct": 45.4,
+      "box4_umaren_cover_pct": 26.2,
+      "box5_sanren_cover_pct": 21.3,
+      "spearman": 0.335
+    },
+    {
+      "period": "late",
+      "variant": "再配分A",
+      "n": 40,
+      "win_pct": 27.5,
+      "ren_pct": 40.0,
+      "fuku_pct": 52.5,
+      "box4_umaren_cover_pct": 23.1,
+      "box5_sanren_cover_pct": 20.0,
+      "spearman": 0.411
+    },
+    {
+      "period": "nar",
+      "variant": "再配分A",
+      "n": 196,
+      "win_pct": 27.6,
+      "ren_pct": 43.4,
+      "fuku_pct": 52.0,
+      "box4_umaren_cover_pct": 30.1,
+      "box5_sanren_cover_pct": 22.6,
+      "spearman": 0.293
+    },
+    {
+      "period": "all",
+      "variant": "現行指数",
+      "n": 304,
+      "win_pct": 19.4,
+      "ren_pct": 34.9,
+      "fuku_pct": 43.4,
+      "box4_umaren_cover_pct": 26.1,
+      "box5_sanren_cover_pct": 18.2,
+      "spearman": 0.257
+    },
+    {
+      "period": "early",
+      "variant": "現行指数",
+      "n": 264,
+      "win_pct": 18.6,
+      "ren_pct": 34.5,
+      "fuku_pct": 43.2,
+      "box4_umaren_cover_pct": 26.1,
+      "box5_sanren_cover_pct": 17.9,
+      "spearman": 0.246
+    },
+    {
+      "period": "hist_good",
+      "variant": "現行指数",
+      "n": 228,
+      "win_pct": 19.7,
+      "ren_pct": 36.8,
+      "fuku_pct": 45.6,
+      "box4_umaren_cover_pct": 26.9,
+      "box5_sanren_cover_pct": 17.6,
+      "spearman": 0.291
+    },
+    {
+      "period": "jra",
+      "variant": "現行指数",
+      "n": 108,
+      "win_pct": 19.4,
+      "ren_pct": 34.3,
+      "fuku_pct": 41.7,
+      "box4_umaren_cover_pct": 26.2,
+      "box5_sanren_cover_pct": 15.7,
+      "spearman": 0.275
+    },
+    {
+      "period": "late",
+      "variant": "現行指数",
+      "n": 40,
+      "win_pct": 25.0,
+      "ren_pct": 37.5,
+      "fuku_pct": 45.0,
+      "box4_umaren_cover_pct": 25.6,
+      "box5_sanren_cover_pct": 20.0,
+      "spearman": 0.327
+    },
+    {
+      "period": "nar",
+      "variant": "現行指数",
+      "n": 196,
+      "win_pct": 19.4,
+      "ren_pct": 35.2,
+      "fuku_pct": 44.4,
+      "box4_umaren_cover_pct": 26.0,
+      "box5_sanren_cover_pct": 19.5,
+      "spearman": 0.247
+    },
+    {
+      "period": "all",
+      "variant": "能力寄り",
+      "n": 281,
+      "win_pct": 28.5,
+      "ren_pct": 43.4,
+      "fuku_pct": 53.7,
+      "box4_umaren_cover_pct": 32.5,
+      "box5_sanren_cover_pct": 22.5,
+      "spearman": 0.374
+    },
+    {
+      "period": "early",
+      "variant": "能力寄り",
+      "n": 241,
+      "win_pct": 28.2,
+      "ren_pct": 44.0,
+      "fuku_pct": 54.4,
+      "box4_umaren_cover_pct": 33.6,
+      "box5_sanren_cover_pct": 23.3,
+      "spearman": 0.365
+    },
+    {
+      "period": "hist_good",
+      "variant": "能力寄り",
+      "n": 228,
+      "win_pct": 28.1,
+      "ren_pct": 43.4,
+      "fuku_pct": 53.5,
+      "box4_umaren_cover_pct": 32.2,
+      "box5_sanren_cover_pct": 20.7,
+      "spearman": 0.349
+    },
+    {
+      "period": "jra",
+      "variant": "能力寄り",
+      "n": 103,
+      "win_pct": 23.3,
+      "ren_pct": 35.9,
+      "fuku_pct": 45.6,
+      "box4_umaren_cover_pct": 30.4,
+      "box5_sanren_cover_pct": 20.4,
+      "spearman": 0.374
+    },
+    {
+      "period": "late",
+      "variant": "能力寄り",
+      "n": 40,
+      "win_pct": 30.0,
+      "ren_pct": 40.0,
+      "fuku_pct": 50.0,
+      "box4_umaren_cover_pct": 25.6,
+      "box5_sanren_cover_pct": 17.5,
+      "spearman": 0.425
+    },
+    {
+      "period": "nar",
+      "variant": "能力寄り",
+      "n": 178,
+      "win_pct": 31.5,
+      "ren_pct": 47.8,
+      "fuku_pct": 58.4,
+      "box4_umaren_cover_pct": 33.7,
+      "box5_sanren_cover_pct": 23.7,
+      "spearman": 0.373
+    }
+  ],
+  "stable_vs_current_both_periods": [
+    {
+      "variant": "perf+cons",
+      "all_win": 29.5,
+      "early_win": 29.9,
+      "late_win": 27.5,
+      "all_box4": 31.8,
+      "all_box5": 26.4
+    },
+    {
+      "variant": "upset+value除外",
+      "all_win": 28.5,
+      "early_win": 28.2,
+      "late_win": 30.0,
+      "all_box4": 32.5,
+      "all_box5": 22.5
+    },
+    {
+      "variant": "能力寄り",
+      "all_win": 28.5,
+      "early_win": 28.2,
+      "late_win": 30.0,
+      "all_box4": 32.5,
+      "all_box5": 22.5
+    },
+    {
+      "variant": "perf単独",
+      "all_win": 27.8,
+      "early_win": 27.8,
+      "late_win": 27.5,
+      "all_box4": 31.8,
+      "all_box5": 24.6
+    },
+    {
+      "variant": "再配分A",
+      "all_win": 26.3,
+      "early_win": 26.1,
+      "late_win": 27.5,
+      "all_box4": 28.7,
+      "all_box5": 22.1
+    },
+    {
+      "variant": "upset除外",
+      "all_win": 25.0,
+      "early_win": 24.2,
+      "late_win": 30.0,
+      "all_box4": 31.7,
+      "all_box5": 21.1
+    }
+  ],
+  "honmei_selection": {
+    "現行本命(CSV)": {
+      "n": 351,
+      "win_pct": 19.1,
+      "in3_pct": 41.0,
+      "eq_pop1_pct": 16.8
+    },
+    "指数1位": {
+      "n": 351,
+      "win_pct": 19.9,
+      "in3_pct": 45.0,
+      "eq_pop1_pct": 19.1
+    },
+    "upset+value除外1位": {
+      "n": 351,
+      "win_pct": 25.9,
+      "in3_pct": 50.7,
+      "eq_pop1_pct": 32.2
+    },
+    "能力寄り1位": {
+      "n": 351,
+      "win_pct": 25.9,
+      "in3_pct": 50.7,
+      "eq_pop1_pct": 32.2
+    },
+    "perf+cons1位": {
+      "n": 351,
+      "win_pct": 27.1,
+      "in3_pct": 52.4,
+      "eq_pop1_pct": 35.3
+    },
+    "再配分A1位": {
+      "n": 351,
+      "win_pct": 24.8,
+      "in3_pct": 49.0,
+      "eq_pop1_pct": 29.3
+    },
+    "1番人気": {
+      "n": 351,
+      "win_pct": 40.2,
+      "in3_pct": 72.6,
+      "eq_pop1_pct": 100.0
+    },
+    "現行本命_vs人気_不一致時": {
+      "n": 292,
+      "honmei_win_pct": 13.0,
+      "pop1_win_pct": 38.4,
+      "ability_win_pct": 22.6,
+      "rebalance_win_pct": 21.6
+    }
+  },
+  "recommendation": [
+    "スコア: 'perf+cons' が前半/後半とも現行超え（勝率 29.5% / 馬連BOX4カバー 31.8% / 三連複BOX5カバー 26.4%）。",
+    "市場ギャップは残る（人気勝率 40.7% vs 現行 19.4%）。ウェイト改修は必要だが銀の弾丸ではない。",
+    "本命選定: 現行 19.1% / 能力寄り 25.9% / 再配分A 24.8% / 1番人気 40.2%。"
+  ]
+}
