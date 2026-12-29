@@ -86,27 +86,41 @@ def build_date_runners(
     print(f"📥 {target}: {len(race_ids)}レース取得中...")
     for i, rid in enumerate(race_ids, 1):
         entries = client.fetch_entries(rid)
-        results = client.fetch_results(rid) if include_results else {}
-        print(f"  [{i}/{len(race_ids)}] {rid} 出走{len(entries)}頭 結果{len(results)}")
+        # 確定後は結果ページの人気/オッズの方が埋まりやすい
+        result_detail = client.fetch_result(rid) if include_results else {"runners": []}
+        result_by_name = {
+            str(r.get("馬名") or "").strip(): r
+            for r in (result_detail.get("runners") or [])
+            if r.get("馬名")
+        }
+        print(
+            f"  [{i}/{len(race_ids)}] {rid} 出走{len(entries)}頭 "
+            f"結果{len(result_by_name)}"
+        )
         for e in entries:
             hist = client.fetch_horse_history(e["horse_id"]) if e.get("horse_id") else []
             score = client.past_five_for_score(hist, target)
-            finish = results.get(e["馬名"], "")
+            rr = result_by_name.get(str(e.get("馬名") or "").strip(), {})
+            finish = str(rr.get("着順") or "").strip()
+            if finish and not finish.isdigit():
+                finish = ""
+            odds = e.get("単勝オッズ") or rr.get("単勝オッズ") or ""
+            ninki = e.get("人気") or rr.get("人気") or ""
             row = {
                 "race_id": rid,
                 "日付": e.get("日付") or target,
                 "レース": e.get("レース"),
                 "馬名": e["馬名"],
-                "馬番": e.get("馬番", ""),
-                "枠": e.get("枠", "") or e.get("枠番", ""),
+                "馬番": e.get("馬番", "") or rr.get("馬番", ""),
+                "枠": e.get("枠", "") or e.get("枠番", "") or rr.get("枠番", ""),
                 "騎手": e.get("騎手", ""),
                 "斤量": e.get("斤量", ""),
                 "開催地": e.get("開催地", ""),
                 "距離": e.get("距離", ""),
                 "馬場": e.get("馬場", ""),
                 "レース名": e.get("レース名", ""),
-                "単勝オッズ": e.get("単勝オッズ", ""),
-                "人気": e.get("人気", ""),
+                "単勝オッズ": odds,
+                "人気": ninki,
                 "実着順": finish or "",
             }
             for k, v in score.items():

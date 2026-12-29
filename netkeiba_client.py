@@ -348,12 +348,23 @@ class NetkeibaClient:
                 data = json.loads(cache_path.read_text(encoding="utf-8"))
                 # 空配列キャッシュは毒（一度失敗すると永久に空履歴→指数~36）
                 if data:
-                    return data[:limit] if limit else data
+                    # 上がり/通過が一切無い古いキャッシュは再取得（精度向上用）
+                    has_extra = any(
+                        str(row.get("上り") or row.get("通過") or "").strip()
+                        for row in data[:8]
+                    )
+                    garbled = any(
+                        ("\ufffd" in str(row.get("場") or "")) or ("�" in str(row.get("場") or ""))
+                        for row in data[:5]
+                    )
+                    if has_extra and not garbled:
+                        return data[:limit] if limit else data
             except Exception:
                 pass
 
         url = f"{DB}/horse/result/{horse_id}/"
-        soup = self._soup(url, encoding="euc-jp")
+        # UTF-8（meta charset）。euc-jp 強制は場名などが化ける
+        soup = self._soup(url, encoding=None)
         table = soup.select_one("table.db_h_race_results")
         if not table:
             # 空結果はキャッシュしない
