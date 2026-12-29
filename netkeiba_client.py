@@ -30,6 +30,21 @@ VENUE_CODES = {
     "06": "中山", "07": "中京", "08": "京都", "09": "阪神", "10": "小倉",
 }
 
+# 戦績ページ見出し → 追加取得キー（無い列は取らない）
+HISTORY_EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
+    "タイム": ("タイム",),
+    "着差": ("着差",),
+    "通過": ("通過",),
+    "ペース": ("ペース",),
+    "上り": ("上り", "上がり", "後3F"),
+    "馬体重": ("馬体重",),
+}
+
+# past_five に残す詳細キー（着順/人気に加えて精度向上用）
+PAST_FIVE_DETAIL_KEYS = (
+    "場", "レース名", "距離", "タイム", "着差", "馬場", "上り", "通過", "ペース",
+)
+
 
 class NetkeibaClient:
     def __init__(self, sleep: float = 0.2, session: requests.Session | None = None):
@@ -99,7 +114,7 @@ class NetkeibaClient:
         }
 
     def fetch_entries(self, race_id: str) -> list[dict]:
-        """出馬表から出走馬一覧を返す（score用）。"""
+        """出馬表から出走馬一覧を返す（score用）。当日条件も残す。"""
         shutuba = self.fetch_shutuba(race_id)
         rows = []
         for h in shutuba.get("horses", []):
@@ -110,7 +125,15 @@ class NetkeibaClient:
                 "馬名": h["馬名"],
                 "horse_id": h.get("horse_id", ""),
                 "馬番": h.get("馬番", ""),
+                "枠": h.get("枠") or h.get("枠番", ""),
+                "騎手": h.get("騎手", ""),
+                "斤量": h.get("斤量", ""),
+                "単勝オッズ": h.get("単勝オッズ", ""),
+                "人気": h.get("人気", ""),
                 "開催地": shutuba.get("venue", "開催地不明"),
+                "距離": shutuba.get("距離", ""),
+                "馬場": shutuba.get("馬場", ""),
+                "レース名": shutuba.get("レース名", ""),
             })
         return rows
 
@@ -136,6 +159,21 @@ class NetkeibaClient:
         if h1:
             race_name = h1.get_text(" ", strip=True)
 
+        # 本日の距離・馬場（RaceData01 など）
+        race_dist = ""
+        race_going = ""
+        data01 = soup.select_one("div.RaceData01, div.RaceData02, span.RaceData01")
+        data_txt = data01.get_text(" ", strip=True) if data01 else ""
+        if not data_txt:
+            # タイトル周辺のフォールバック
+            data_txt = title
+        dm = re.search(r"(芝|ダ|障)\s*(\d{3,4})", data_txt)
+        if dm:
+            race_dist = f"{dm.group(1)}{dm.group(2)}"
+        gm = re.search(r"(良|稍重|稍|重|不良)", data_txt)
+        if gm:
+            race_going = gm.group(1).replace("稍", "稍重") if gm.group(1) == "稍" else gm.group(1)
+
         horses = []
         for tr in soup.select("table.Shutuba_Table tr.HorseList"):
             a = tr.select_one("span.HorseName a") or tr.select_one("a[href*='/horse/']")
@@ -147,12 +185,12 @@ class NetkeibaClient:
             horse_id = hid_m.group(1) if hid_m else ""
             umaban = ""
             waku = ""
-            umaban_td = tr.select_one("td.Umaban")
+            umaban_td = tr.select_one("td.Umaban, td[class*=Umaban]")
             if umaban_td:
                 utxt = umaban_td.get_text(strip=True)
                 if utxt.isdigit():
                     umaban = utxt
-            waku_td = tr.select_one("td.Waku")
+            waku_td = tr.select_one("td.Waku, td[class*=Waku]")
             if waku_td:
                 wtxt = re.sub(r"\D", "", waku_td.get_text())
                 if wtxt:
@@ -167,18 +205,57 @@ class NetkeibaClient:
                 sel = tr.select_one("select[name]")
                 if sel and str(sel.get("name", "")).isdigit():
                     umaban = str(sel.get("name"))
+
+            kinryo = ""
+            for td in tr.find_all("td"):
+                cls = " ".join(td.get("class") or [])
+                txt = td.get_text(strip=True)
+                if re.fullmatch(r"\d+(?:\.\d+)?", txt) and ("Txt_C" in cls or "Jockey" not in cls):
+                    # 性齢と区別するため 40〜63 程度を斤量候補に
+                    try:
+                        v = float(txt)
+                    except ValueError:
+                        continue
+                    if 40.0 <= v <= 63.0:
+                        kinryo = txt
+                        break
+            jockey = ""
+            jockey_td = tr.select_one("td.Jockey")
+            if jockey_td:
+                ja = jockey_td.select_one("a")
+                jockey = (ja.get_text(strip=True) if ja else jockey_td.get_text(strip=True))
+
+            shutuba_odds = ""
+            shutuba_ninki = ""
+            pop_cells = tr.select("td.Popular")
+            if len(pop_cells) >= 2:
+                shutuba_odds = _parse_odds_text(pop_cells[0].get_text(strip=True))
+                shutuba_ninki = _num_or_blank(pop_cells[1].get_text(strip=True))
+            else:
+                odds_td = tr.select_one("td.Txt_R.Popular, td.Popular.Txt_R")
+                ninki_td = tr.select_one("td.Popular_Ninki, td.Popular.Txt_C")
+                shutuba_odds = _parse_odds_text(odds_td.get_text(strip=True) if odds_td else "")
+                shutuba_ninki = _num_or_blank(ninki_td.get_text(strip=True) if ninki_td else "")
+
             horses.append({
                 "race_id": race_id,
                 "馬名": name,
                 "horse_id": horse_id,
                 "馬番": umaban,
+                "枠": waku,
                 "枠番": waku,
+                "騎手": jockey,
+                "斤量": kinryo,
+                "単勝オッズ": shutuba_odds,
+                "人気": shutuba_ninki,
                 "horse_url": urljoin(f"{DB}/", href),
             })
         return {
             **meta,
             "日付": race_date,
             "レース名": race_name,
+            "距離": race_dist,
+            "馬場": race_going,
             "horses": horses,
             "url": url,
         }
@@ -269,7 +346,9 @@ class NetkeibaClient:
         if use_cache and cache_path.exists():
             try:
                 data = json.loads(cache_path.read_text(encoding="utf-8"))
-                return data[:limit] if limit else data
+                # 空配列キャッシュは毒（一度失敗すると永久に空履歴→指数~36）
+                if data:
+                    return data[:limit] if limit else data
             except Exception:
                 pass
 
@@ -277,8 +356,19 @@ class NetkeibaClient:
         soup = self._soup(url, encoding="euc-jp")
         table = soup.select_one("table.db_h_race_results")
         if not table:
-            cache_path.write_text("[]", encoding="utf-8")
+            # 空結果はキャッシュしない
+            try:
+                if cache_path.exists():
+                    cache_path.unlink()
+            except Exception:
+                pass
             return []
+
+        header_cells = []
+        header_tr = table.find("tr")
+        if header_tr:
+            header_cells = [th.get_text(strip=True) for th in header_tr.find_all(["th", "td"])]
+        extra_idx = _history_extra_indexes(header_cells)
 
         rows = []
         for tr in table.find_all("tr")[1:]:
@@ -308,7 +398,7 @@ class NetkeibaClient:
                     if re.match(r"^(芝|ダ|障)\d+", c):
                         dist = c
                         break
-            rows.append({
+            row = {
                 "horse_id": horse_id,
                 "年月日": jp,
                 "日付": iso,
@@ -329,34 +419,25 @@ class NetkeibaClient:
                 "着差": cells[19] if len(cells) > 19 else "",
                 "馬体重": cells[28] if len(cells) > 28 else "",
                 "history_race_id": race_id,
-            })
+            }
+            for key, idx in extra_idx.items():
+                if 0 <= idx < len(cells):
+                    row[key] = cells[idx]
+            rows.append(row)
             if limit and len(rows) >= limit:
                 break
 
-        cache_path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        if rows:
+            cache_path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
         return rows
 
     def past_five_for_score(self, history: list[dict], before_date: str) -> dict:
-        """対象日より前の直近5走の着順/人気を score 用列に変換。"""
-        target = before_date.replace("/", "-")
+        """対象日より前の直近5走を score 用列に変換（時計/馬場/上がり含む）。"""
+        target = _history_date_iso(before_date)
         past = []
         for h in history:
-            d = str(h.get("日付") or h.get("年月日") or "")
-            d = (
-                d.replace("年", "-")
-                .replace("月", "-")
-                .replace("日", "")
-                .replace("/", "-")
-            )
-            parts = d.split("-")
-            if len(parts) == 3:
-                try:
-                    d = f"{int(parts[0]):04d}-{int(parts[1]):02d}-{int(parts[2]):02d}"
-                except Exception:
-                    continue
-            else:
-                continue
-            if not d or d >= target:
+            d = _history_date_iso(h.get("日付") or h.get("年月日") or "")
+            if not d or not target or d >= target:
                 continue
             past.append(h)
             if len(past) >= 5:
@@ -364,12 +445,52 @@ class NetkeibaClient:
         out = {"実着順": ""}
         for i in range(1, 6):
             if i <= len(past):
-                out[f"着順{i}"] = _num_or_blank(past[i - 1].get("着順"))
-                out[f"人気{i}"] = _num_or_blank(past[i - 1].get("人気"))
+                row = past[i - 1]
+                out[f"着順{i}"] = _num_or_blank(row.get("着順"))
+                out[f"人気{i}"] = _num_or_blank(row.get("人気"))
+                for key in PAST_FIVE_DETAIL_KEYS:
+                    out[f"{key}{i}"] = _safe_text(row.get(key))
             else:
                 out[f"着順{i}"] = ""
                 out[f"人気{i}"] = ""
+                for key in PAST_FIVE_DETAIL_KEYS:
+                    out[f"{key}{i}"] = ""
         return out
+
+
+def _history_extra_indexes(headers: list[str]) -> dict[str, int]:
+    if not headers:
+        return {}
+    pos: dict[str, int] = {}
+    normalized = [str(h or "").strip() for h in headers]
+    for key, names in HISTORY_EXTRA_HEADERS.items():
+        for name in names:
+            if name in normalized:
+                pos[key] = normalized.index(name)
+                break
+    return pos
+
+
+def _history_date_iso(value) -> str:
+    s = str(value or "").strip().replace("/", "-")
+    if not s:
+        return ""
+    m = re.search(r"(\d{4})[年\-/](\d{1,2})[月\-/](\d{1,2})", s)
+    if not m:
+        m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if not m:
+        return ""
+    try:
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    except Exception:
+        return ""
+
+
+def _safe_text(v) -> str:
+    s = str(v or "").strip()
+    if not s or "\ufffd" in s or "�" in s:
+        return ""
+    return s
 
 
 def _num_or_blank(v) -> str:
@@ -377,6 +498,14 @@ def _num_or_blank(v) -> str:
     if not s or s in {"--", "**", "除外", "中止", "取消", "失格"}:
         return ""
     m = re.search(r"\d+", s)
+    return m.group(0) if m else ""
+
+
+def _parse_odds_text(v) -> str:
+    s = str(v).strip().replace(",", "")
+    if not s or s in {"---.-", "****", "**", "-", "--", "---"}:
+        return ""
+    m = re.search(r"\d+(?:\.\d+)?", s)
     return m.group(0) if m else ""
 
 

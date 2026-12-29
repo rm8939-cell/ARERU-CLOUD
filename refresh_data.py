@@ -23,11 +23,16 @@ PRED_DIR = DATA / "predictions_by_date"
 META = DATA / "refresh_meta.json"
 PRED_DIR.mkdir(parents=True, exist_ok=True)
 
+# 当日カード条件 + 近5走の着順/人気 + 詳細（時計/馬場/上がり）
+_PAST_DETAIL = ("場", "レース名", "距離", "タイム", "着差", "馬場", "上り", "通過", "ペース")
 RUNNER_COLS = [
-    "race_id", "日付", "レース", "馬名", "実着順",
-    "着順1", "人気1", "着順2", "人気2", "着順3", "人気3",
-    "着順4", "人気4", "着順5", "人気5",
+    "race_id", "日付", "レース", "馬名", "馬番", "枠", "騎手", "斤量",
+    "開催地", "距離", "馬場", "レース名", "単勝オッズ", "人気", "実着順",
 ]
+for _i in range(1, 6):
+    RUNNER_COLS.extend([f"着順{_i}", f"人気{_i}"])
+    for _k in _PAST_DETAIL:
+        RUNNER_COLS.append(f"{_k}{_i}")
 
 
 def _normalize_runners(df: pd.DataFrame) -> pd.DataFrame:
@@ -37,6 +42,14 @@ def _normalize_runners(df: pd.DataFrame) -> pd.DataFrame:
     df = df[RUNNER_COLS].copy()
     df["日付"] = parse_date(df["日付"]).dt.strftime("%Y-%m-%d")
     df["レース"] = pd.to_numeric(df["レース"], errors="coerce")
+    # 馬番・枠は数字文字列に揃える（空は空のまま）
+    for col in ("馬番", "枠"):
+        ser = pd.to_numeric(df[col], errors="coerce")
+        df[col] = ser.apply(lambda x: str(int(x)) if pd.notna(x) else "")
+    odds = pd.to_numeric(df["単勝オッズ"], errors="coerce")
+    df["単勝オッズ"] = odds.apply(lambda x: f"{float(x):.1f}" if pd.notna(x) else "")
+    pop = pd.to_numeric(df["人気"], errors="coerce")
+    df["人気"] = pop.apply(lambda x: str(int(x)) if pd.notna(x) else "")
     df = df.dropna(subset=["日付"])
     df = df[df["馬名"].astype(str).str.strip() != ""].reset_index(drop=True)
     return df
@@ -84,11 +97,22 @@ def build_date_runners(
                 "日付": e.get("日付") or target,
                 "レース": e.get("レース"),
                 "馬名": e["馬名"],
+                "馬番": e.get("馬番", ""),
+                "枠": e.get("枠", "") or e.get("枠番", ""),
+                "騎手": e.get("騎手", ""),
+                "斤量": e.get("斤量", ""),
+                "開催地": e.get("開催地", ""),
+                "距離": e.get("距離", ""),
+                "馬場": e.get("馬場", ""),
+                "レース名": e.get("レース名", ""),
+                "単勝オッズ": e.get("単勝オッズ", ""),
+                "人気": e.get("人気", ""),
                 "実着順": finish or "",
             }
-            for k in ("着順1", "人気1", "着順2", "人気2", "着順3", "人気3",
-                      "着順4", "人気4", "着順5", "人気5"):
-                row[k] = score.get(k, "")
+            for k, v in score.items():
+                if k == "実着順":
+                    continue
+                row[k] = v
             rows.append(row)
     return _normalize_runners(pd.DataFrame(rows))
 

@@ -41,31 +41,139 @@ def class_level(name):
     if '未勝利' in s: return 2
     return 2
 
-def context_features(history, horse, target):
+def _going_norm(v) -> str:
+    s=str(v or '').strip()
+    if not s: return ''
+    if '不' in s: return '不良'
+    if '重' in s and '稍' not in s: return '重'
+    if '稍' in s: return '稍重'
+    if '良' in s: return '良'
+    return s
+
+
+def _parse_ageru_sec(v) -> float:
+    """上がり3F秒。速いほど小さい。"""
+    s=str(v or '').strip()
+    if not s or s in {'--','**','-'}: return float('nan')
+    m=re.search(r'(\d+(?:\.\d+)?)', s)
+    if not m: return float('nan')
+    try:
+        x=float(m.group(1))
+    except ValueError:
+        return float('nan')
+    # 常識レンジ外は無視
+    return x if 30.0 <= x <= 45.0 else float('nan')
+
+
+def _parse_pass_pos(v) -> float:
+    """通過順位の最終コーナー寄りの数字を返す（小さいほど先行）。"""
+    s=str(v or '').strip()
+    if not s or s in {'--','**','-'}: return float('nan')
+    parts=re.findall(r'\d+', s)
+    if not parts: return float('nan')
+    try:
+        return float(parts[-1])
+    except ValueError:
+        return float('nan')
+
+
+def context_features(history, horse, target, race_row=None):
+    """適性は「本日の条件」があればそれを基準に、なければ前走プロファイル。"""
     if history is None or history.empty: return {'context':50,'context_reason':[]}
     h=history[(history['_horse']==clean_name(horse)) & (history['_date']<target)].sort_values('_date',ascending=False).head(8).copy()
     if h.empty: return {'context':45,'context_reason':['履歴少']}
     finish=num(h['着順']); pop=num(h['人気']); reasons=[]; score=50
-    # Same-condition aptitude inferred from the latest race profile available before target.
-    latest=h.iloc[0]; dist=str(latest.get('距離','')); venue=str(latest.get('場','')); surface=dist[:1]
+    latest=h.iloc[0]
+    # 本日カード条件を優先（Series/dict 両対応）
+    if race_row is None:
+        race = {}
+    elif isinstance(race_row, dict):
+        race = race_row
+    else:
+        try:
+            race = dict(race_row)
+        except Exception:
+            race = {}
+    dist=str(race.get('距離') or latest.get('距離') or '')
+    venue=str(race.get('開催地') or race.get('場') or latest.get('場') or '')
+    going=_going_norm(race.get('馬場') or '')
+    surface=dist[:1] if dist[:1] in ('芝','ダ','障') else str(latest.get('距離',''))[:1]
+    used_today=bool(str(race.get('距離') or '').strip() or str(race.get('開催地') or '').strip())
     same_surface=h[h['距離'].astype(str).str.startswith(surface)] if surface in ('芝','ダ') else h
     if len(same_surface)>=2:
         sf=num(same_surface['着順']); sr=(sf<=5).mean(); score += (sr-.35)*22
         if sr>=.6: reasons.append(f'{surface}適性')
-    same_venue=h[h['場'].astype(str)==venue]
+    same_venue=h[h['場'].astype(str)==venue] if venue else h.iloc[0:0]
     if len(same_venue)>=2 and (num(same_venue['着順'])<=5).mean()>=.5: score+=7; reasons.append(f'{venue}実績')
     dnum=pd.to_numeric(pd.Series([re.sub(r'\D','',dist)]),errors='coerce').iloc[0]
     if pd.notna(dnum):
         hd=pd.to_numeric(h['距離'].astype(str).str.extract(r'(\d+)')[0],errors='coerce')
         near=h[(hd-dnum).abs()<=200]
         if len(near)>=2 and (num(near['着順'])<=5).mean()>=.5: score+=8; reasons.append('距離適性')
+    if going and '馬場' in h.columns:
+        hg=h.copy(); hg['_g']=hg['馬場'].map(_going_norm)
+        same_g=hg[hg['_g']==going]
+        if len(same_g)>=2 and (num(same_g['着順'])<=5).mean()>=.55:
+            score+=6; reasons.append(f'{going}馬場適性')
     if len(h)>=2:
         cls=h['レース名'].map(class_level)
         if cls.iloc[0] < cls.iloc[1]: score+=4; reasons.append('クラス条件好転')
         heads=num(h['頭数'])
         if pd.notna(heads.iloc[0]) and len(heads.dropna())>1 and heads.iloc[0] < heads.iloc[1]: score+=2; reasons.append('頭数減経験')
     if pd.notna(finish.iloc[0]) and pd.notna(pop.iloc[0]) and finish.iloc[0]+3<=pop.iloc[0]: reasons.append('前走人気以上')
+    if used_today: reasons.append('本日条件で適性評価')
     return {'context':clamp(score),'context_reason':reasons}
+
+
+def detail_features(row) -> tuple[float, list[str]]:
+    """近5走の時計・着差・上がりから小さな補正（-6〜+8）。"""
+    adj=0.0; reasons=[]
+    # 上がり: 直近3走の平均が速いほど加点
+    ageru=[]
+    for i in range(1,4):
+        ageru.append(_parse_ageru_sec(row.get(f'上り{i}')))
+    ag=np.array(ageru,dtype=float); ag=ag[~np.isnan(ag)]
+    if len(ag)>=2:
+        mean_a=float(np.mean(ag))
+        # 36秒前後を中立。速い(=小さい)ほど加点
+        boost=clamp((37.2-mean_a)*3.2, -4, 6)
+        adj+=boost
+        if boost>=2.0: reasons.append('上がり速め')
+        elif boost<=-2.0: reasons.append('上がり物足りず')
+    # 着差: 僅差負け/突き放した勝ちを軽く評価
+    margins=[]
+    for i in range(1,4):
+        s=str(row.get(f'着差{i}') or '').strip()
+        if not s or s in {'--','**'}: continue
+        # 「ハナ」「アタマ」「クビ」は僅差
+        if any(k in s for k in ('ハナ','アタマ','クビ','鼻','頭')):
+            margins.append(0.1)
+            continue
+        m=re.search(r'(\d+(?:\.\d+)?)', s)
+        if m:
+            try: margins.append(float(m.group(1)))
+            except ValueError: pass
+    if margins:
+        fin1=num(row.get('着順1'))
+        if pd.notna(fin1) and fin1==1 and margins[0]>=0.5:
+            adj+=1.2; reasons.append('前走押し切り')
+        if pd.notna(fin1) and 2<=fin1<=3 and margins[0]<=0.3:
+            adj+=1.0; reasons.append('前走僅差')
+    # 同馬場連対
+    going=_going_norm(row.get('馬場'))
+    if going:
+        same=0; total=0
+        for i in range(1,6):
+            g=_going_norm(row.get(f'馬場{i}'))
+            if not g: continue
+            total+=1
+            if g==going:
+                f=num(row.get(f'着順{i}'))
+                if pd.notna(f) and f<=2: same+=1
+        if total>=2 and same>=2:
+            adj+=1.5; reasons.append(f'{going}連対実績')
+    return float(np.clip(adj,-6,8)), reasons
+
 
 def score_runner(row, history, target, weights):
     finishes=np.array([num(row.get(f'着順{i}')) for i in range(1,6)],dtype=float)
@@ -81,10 +189,11 @@ def score_runner(row, history, target, weights):
         fv=finishes[valid]
         trend=50 if len(fv)<2 else clamp(50+(np.mean(fv[1:])-fv[0])*6)
         pv=pops[valid]; value=clamp(50+np.nanmean(pv-fv)*5) if len(pv) else 50
-    ctx=context_features(history,row['馬名'],target)
+    ctx=context_features(history,row['馬名'],target,race_row=row)
+    detail_adj, detail_why=detail_features(row)
     factors={'performance':perf,'upset':upset,'consistency':cons,'trend':trend,'value':value,'context':ctx['context']}
-    score=sum(factors[k]*weights[k] for k in weights)
-    reasons=list(ctx['context_reason'])
+    score=sum(factors[k]*weights[k] for k in weights)+detail_adj*0.55
+    reasons=list(ctx['context_reason'])+list(detail_why)
     if upset>=65: reasons.append('人気以上に走る傾向')
     if trend>=65: reasons.append('近走上向き')
     if cons>=60: reasons.append('安定感')
@@ -101,10 +210,45 @@ def venue_from_race_id(race_id):
     m=re.search(r"pw01[sd]de\d{2}(\d{2})\d{4}",s)
     return VENUE_CODES.get(m.group(1),"開催地不明") if m else "開催地不明"
 
+def _last3f_scores(g: pd.DataFrame) -> np.ndarray:
+    """上がり秒 → 0-100 スコア（速いほど高い）。欠損は中立50。"""
+    out=[]
+    for _,row in g.iterrows():
+        vals=[_parse_ageru_sec(row.get(f'上り{i}')) for i in range(1,4)]
+        vals=[v for v in vals if not np.isnan(v)]
+        if not vals:
+            out.append(50.0); continue
+        mean_a=float(np.mean(vals))
+        # 34.5→~80, 37→50, 39.5→~20
+        out.append(clamp(50+(37.0-mean_a)*12, 15, 90))
+    return np.asarray(out,dtype=float)
+
+
+def _pace_pos_scores(g: pd.DataFrame) -> np.ndarray:
+    """通過順位 → 先行寄りスコア（小さい通過ほど高い）。欠損は50。"""
+    out=[]
+    for _,row in g.iterrows():
+        vals=[_parse_pass_pos(row.get(f'通過{i}')) for i in range(1,3)]
+        vals=[v for v in vals if not np.isnan(v)]
+        if not vals:
+            out.append(50.0); continue
+        mean_p=float(np.mean(vals))
+        out.append(clamp(70-mean_p*3.5, 20, 85))
+    return np.asarray(out,dtype=float)
+
+
 def simulate_race(g, runs=20000):
     g=g.copy().reset_index(drop=True)
     base=g["AREru指数"].astype(float).to_numpy()
     cons=g["因子_consistency"].astype(float).to_numpy()
+    # 上がり・通過を latent に軽く混ぜる（指数を主、脚質は補正）
+    last3=_last3f_scores(g)
+    pace=_pace_pos_scores(g)
+    g["SIM上がり"]=np.round(last3,1)
+    g["SIM先行"]=np.round(pace,1)
+    # 上がり優位を少し押し上げ、極端な先行偏重は抑える
+    adj=((last3-50.0)*0.085)+((pace-50.0)*0.035)
+    base=base+adj
     sigma=np.clip(16-(cons*.08),7,17)
     seed=int(abs(hash(str(g.iloc[0]["race_id"])))%(2**32-1))
     rng=np.random.default_rng(seed)
