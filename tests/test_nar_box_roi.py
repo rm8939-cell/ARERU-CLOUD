@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
 from netkeiba_client import NAR_BASE, BASE, base_url, infer_source, NetkeibaClient
 from nar_box_roi_backtest import overlay_finishes_from_payouts
 from nar_backfill_results import _parse_combo_umabans
+from areru_engine import apply_nar_track_b_box
 
 
 class NarSourceTests(unittest.TestCase):
@@ -69,6 +70,35 @@ class NarFinishOverlayTests(unittest.TestCase):
         self.assertEqual(by_ban[4], 2)
         self.assertEqual(by_ban[3], 3)
         self.assertEqual(by_ban[1], 99)
+
+
+class NarTrackBRuleTests(unittest.TestCase):
+    def test_wide_box4_when_ab_gap_and_fav_ge_28(self):
+        preds = pd.DataFrame(
+            [
+                {"race_id": "202650010101", "勝負ランク": "A", "推奨券種": "馬連", "馬券戦略理由": "base"},
+                {"race_id": "202650010102", "勝負ランク": "A", "推奨券種": "馬連", "馬券戦略理由": "base"},
+            ]
+        )
+        scores = pd.DataFrame(
+            [
+                # race1: gap=10, fav odds=3.5 → hit
+                {"race_id": "202650010101", "馬名": "ア", "馬番": 1, "AREru指数": 90, "人気": 1, "単勝オッズ": 3.5},
+                {"race_id": "202650010101", "馬名": "イ", "馬番": 2, "AREru指数": 80, "人気": 2, "単勝オッズ": 5.0},
+                {"race_id": "202650010101", "馬名": "ウ", "馬番": 3, "AREru指数": 70, "人気": 3, "単勝オッズ": 8.0},
+                {"race_id": "202650010101", "馬名": "エ", "馬番": 4, "AREru指数": 60, "人気": 4, "単勝オッズ": 12.0},
+                # race2: gap=10 but fav odds=2.0 → miss (needs >=2.8)
+                {"race_id": "202650010102", "馬名": "カ", "馬番": 1, "AREru指数": 90, "人気": 1, "単勝オッズ": 2.0},
+                {"race_id": "202650010102", "馬名": "キ", "馬番": 2, "AREru指数": 80, "人気": 2, "単勝オッズ": 5.0},
+                {"race_id": "202650010102", "馬名": "ク", "馬番": 3, "AREru指数": 70, "人気": 3, "単勝オッズ": 8.0},
+                {"race_id": "202650010102", "馬名": "ケ", "馬番": 4, "AREru指数": 60, "人気": 4, "単勝オッズ": 12.0},
+            ]
+        )
+        out = apply_nar_track_b_box(preds, scores)
+        self.assertEqual(out.loc[0, "BOX戦略"], "ワイドBOX4")
+        self.assertIn("ア", out.loc[0, "BOX4頭"])
+        self.assertEqual(out.loc[0, "推奨券種"], "ワイド")
+        self.assertEqual(out.loc[1, "BOX戦略"], "見送り")
 
 
 if __name__ == "__main__":

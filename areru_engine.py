@@ -880,3 +880,106 @@ def build_predictions(target_str, runners, history=None, weights=None, calibrati
         )
     return result,sd
 
+
+# NAR Track B（暫定）: ワイドBOX4 × A/B × GAP>=6 × 1人気オッズ>=2.8
+#   → 着順矯正後 ~150R / 回収~120% / boot p05~81（JRA本線の boot≥100 には未達）
+NAR_BOX_WIDE_GAP_MIN = 6.0
+NAR_BOX_FAV_ODDS_MIN = 2.8
+NAR_BOX_TOP_N = 4
+NAR_BOX_RANKS = ("A", "B")
+
+
+def apply_nar_track_b_box(result: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
+    """地方向け暫定 Track B。指数上位4頭のワイドBOX。"""
+    out = result.copy()
+    score_box: dict[str, dict] = {}
+    if scores is not None and not scores.empty and {"race_id", "AREru指数", "馬名"}.issubset(scores.columns):
+        sd = scores.copy()
+        sd["race_id"] = sd["race_id"].astype(str)
+        sd["AREru指数"] = pd.to_numeric(sd["AREru指数"], errors="coerce")
+        if "人気" in sd.columns:
+            sd["人気"] = pd.to_numeric(sd["人気"], errors="coerce")
+        if "単勝オッズ" in sd.columns:
+            sd["単勝オッズ"] = pd.to_numeric(sd["単勝オッズ"], errors="coerce")
+        for rid, g in sd.groupby("race_id"):
+            g2 = g.dropna(subset=["AREru指数"]).sort_values("AREru指数", ascending=False)
+            if len(g2) < NAR_BOX_TOP_N:
+                continue
+            gap = float(g2.iloc[0]["AREru指数"] - g2.iloc[1]["AREru指数"])
+            fav_odds = float("nan")
+            if "人気" in g.columns and "単勝オッズ" in g.columns:
+                gp = g.dropna(subset=["人気", "単勝オッズ"])
+                if len(gp):
+                    fav_odds = float(gp.loc[gp["人気"].idxmin(), "単勝オッズ"])
+            score_box[str(rid)] = {
+                "gap": gap,
+                "names": [str(x) for x in g2.head(NAR_BOX_TOP_N)["馬名"].tolist()],
+                "fav_odds": fav_odds,
+            }
+
+    box_heads: list[str] = []
+    box_strategy: list[str] = []
+    box_note: list[str] = []
+    box_gap: list[float] = []
+    box_fav: list[float | None] = []
+    for _, row in out.iterrows():
+        info = score_box.get(str(row["race_id"]), {})
+        names = list(info.get("names") or [])
+        gap = float(info.get("gap") or 0.0)
+        try:
+            fav_odds_f = float(info["fav_odds"]) if info.get("fav_odds") is not None else float("nan")
+        except (TypeError, ValueError):
+            fav_odds_f = float("nan")
+        while len(names) < NAR_BOX_TOP_N:
+            names.append("")
+        heads = " － ".join(n for n in names[:NAR_BOX_TOP_N] if n)
+        box_heads.append(heads)
+        box_gap.append(round(gap, 2))
+        box_fav.append(None if fav_odds_f != fav_odds_f else round(fav_odds_f, 2))
+        rank = str(row.get("勝負ランク", ""))
+        ab_gap = rank in NAR_BOX_RANKS and gap >= NAR_BOX_WIDE_GAP_MIN
+        wide_ok = (
+            ab_gap
+            and fav_odds_f == fav_odds_f
+            and fav_odds_f >= NAR_BOX_FAV_ODDS_MIN
+            and heads.count("－") >= 1
+        )
+        if wide_ok:
+            box_strategy.append("ワイドBOX4")
+            box_note.append(
+                f"暫定NAR: A/B×GAP{gap:.1f}≥{NAR_BOX_WIDE_GAP_MIN:.0f}"
+                f"×1人気{fav_odds_f:.1f}≥{NAR_BOX_FAV_ODDS_MIN}"
+                f"。boot p05≈81（JRA本線未達）。"
+            )
+        else:
+            box_strategy.append("見送り")
+            if heads.count("－") < 1:
+                box_note.append("BOX条件不足")
+            elif ab_gap and not (fav_odds_f == fav_odds_f and fav_odds_f >= NAR_BOX_FAV_ODDS_MIN):
+                fav_txt = f"{fav_odds_f:.1f}" if fav_odds_f == fav_odds_f else "?"
+                box_note.append(
+                    f"1人気オッズ{fav_txt}<{NAR_BOX_FAV_ODDS_MIN}のためワイド見送り"
+                )
+            elif rank in NAR_BOX_RANKS and gap < NAR_BOX_WIDE_GAP_MIN:
+                box_note.append(f"指数GAP{gap:.1f}<{NAR_BOX_WIDE_GAP_MIN:.0f}のため見送り")
+            else:
+                box_note.append("BOX条件不足（NAR暫定はワイドBOX4のみ）")
+
+    out["BOX4頭"] = box_heads
+    out["BOX3頭"] = box_heads  # UI互換: 4頭でも同カラムに載せる
+    out["BOX戦略"] = box_strategy
+    out["BOX理由"] = box_note
+    out["BOX指数GAP"] = box_gap
+    out["BOX1人気オッズ"] = box_fav
+    wide_box = out["BOX戦略"].eq("ワイドBOX4")
+    if wide_box.any():
+        out.loc[wide_box, "推奨券種"] = "ワイド"
+        reason = out.loc[wide_box, "馬券戦略理由"]
+        if reason.isna().all() or "馬券戦略理由" not in out.columns:
+            out.loc[wide_box, "馬券戦略理由"] = "TrackB NAR暫定: ワイドBOX4"
+        else:
+            out.loc[wide_box, "馬券戦略理由"] = (
+                reason.astype(str) + " / TrackB NAR暫定: A/B×gap×fav≥2.8ワイドBOX4"
+            )
+    return out
+

@@ -5,6 +5,11 @@
 
 NAR の勝負ランクは A/B/C/D（JRA の S/A 相当は A、広めに A/B）。
 AREru指数_raw が無い日が多いので raw 一致フィルタは任意。
+
+暫定本線（ship）:
+  ワイドBOX4 × A/B × GAP>=6 × 1人気オッズ>=2.8
+    → 着順矯正後 n≈150 / 回収~120% / boot p05≈81（JRA本線の boot≥100 未達）
+  apply_nar_track_b_box() / annotate_nar_box.py で predictions に書き込む。
 """
 from __future__ import annotations
 

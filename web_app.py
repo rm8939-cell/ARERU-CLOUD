@@ -9,6 +9,7 @@ from areru_engine import parse_date
 app=Flask(__name__)
 BASE=Path(__file__).resolve().parent
 DATA=BASE/'data'; ARCH=DATA/'predictions_by_date'; ARCH.mkdir(parents=True,exist_ok=True)
+NAR_ARCH=DATA/'nar'/'predictions_by_date'; NAR_ARCH.mkdir(parents=True,exist_ok=True)
 RUNNERS=DATA/'runners.csv'
 LEGACY=DATA/'score_test_data.csv'
 
@@ -17,9 +18,17 @@ def _runner_path():
     if LEGACY.exists(): return LEGACY
     return None
 
-def dates():
-    """開催日一覧。runners.csv を正とし、生成済み predictions も合流する。"""
+def _arch(source='jra'):
+    return NAR_ARCH if source=='nar' else ARCH
+
+def dates(source='jra'):
+    """開催日一覧。JRAは runners.csv+predictions、NARは data/nar/predictions_by_date。"""
     found=set()
+    if source=='nar':
+        for f in NAR_ARCH.glob('predictions_*.csv'):
+            m=re.fullmatch(r'predictions_(\d{4}-\d{2}-\d{2})\.csv', f.name)
+            if m: found.add(m.group(1))
+        return sorted(found, reverse=True)
     p=_runner_path()
     if p is not None:
         try:
@@ -100,7 +109,8 @@ def analysis_data(records):
                       'score':float(r.get('BET期待値',0) or 0),
                       'verified':any(str(x.get('着順','')) not in ('','結果待ち') for x in r.get('結果一覧',[]))}
                      for r in records])
-    ranks=[{'label':x,'count':int((df['rank']==x).sum())} for x in ['S','A','B','C']]
+    rank_labels=['S','A','B','C','D'] if any(str(r.get('勝負ランク',''))=='D' for r in records) else ['S','A','B','C']
+    ranks=[{'label':x,'count':int((df['rank']==x).sum())} for x in rank_labels]
     venues=[{'label':str(k),'count':int(v)} for k,v in df['venue'].value_counts().items()]
     bands=[]
     for label,lo,hi in [('～69',0,70),('70～79',70,80),('80～89',80,90),('90～',90,101)]:
@@ -111,21 +121,35 @@ def analysis_data(records):
 def index():
     source=request.args.get('source','jra')
     mode=request.args.get('mode','predict')
-    av=dates(); selected=request.args.get('date','').strip() or (av[0] if av else '')
+    av=dates(source); selected=request.args.get('date','').strip() or (av[0] if av else '')
     races=[]; targets=[]; message='予想データがありません'; has_results=False
-
-    if source=='nar':
-        message='地方競馬エンジンは接続準備中です。JRA予想ロジックとは分離して実装します。'
-        return render_template('index.html',races=[],targets=[],selected_date=selected,today=date.today().isoformat(),
-            message=message,available_dates=av,source=source,mode=mode,has_results=False,analysis=analysis_data([]))
 
     if selected in av:
         try:
-            df=pd.read_csv(ensure(selected)).fillna('なし')
-            races=prep(df.to_dict('records'))
-            races,has_results=attach_results(races)
-            targets=sorted([r for r in races if r.get('勝負ランク') in ['S','A']],key=lambda x:float(x.get('BET期待値',0)),reverse=True)[:5]
-            message=f'{selected} / ' + ('結果検証モード' if mode=='result' else 'AI仮想レース分析 β版')
+            if source=='nar':
+                path=NAR_ARCH/f'predictions_{selected}.csv'
+                if not path.exists():
+                    raise FileNotFoundError(path)
+                df=pd.read_csv(path).fillna('なし')
+                # BOX列が無ければ scores から暫定ルールを付与（保存はしない）
+                if 'BOX戦略' not in df.columns:
+                    from areru_engine import apply_nar_track_b_box
+                    sp=NAR_ARCH/f'scores_{selected}.csv'
+                    scores=pd.read_csv(sp) if sp.exists() else pd.DataFrame()
+                    df=apply_nar_track_b_box(df, scores).fillna('なし')
+                races=prep(df.to_dict('records'))
+                has_results=False
+                targets=sorted(
+                    [r for r in races if r.get('BOX戦略')=='ワイドBOX4' or r.get('勝負ランク') in ['A']],
+                    key=lambda x: (0 if x.get('BOX戦略')=='ワイドBOX4' else 1, -float(x.get('BET期待値',0) or 0)),
+                )[:5]
+                message=f'{selected} / NAR Track B 暫定（ワイドBOX4）'
+            else:
+                df=pd.read_csv(ensure(selected)).fillna('なし')
+                races=prep(df.to_dict('records'))
+                races,has_results=attach_results(races)
+                targets=sorted([r for r in races if r.get('勝負ランク') in ['S','A']],key=lambda x:float(x.get('BET期待値',0)),reverse=True)[:5]
+                message=f'{selected} / ' + ('結果検証モード' if mode=='result' else 'AI仮想レース分析 β版')
         except Exception as e: message=f'生成エラー: {e}'
     elif selected: message=f'{selected} は保存データにありません'
     return render_template('index.html',races=races,targets=targets,selected_date=selected,today=date.today().isoformat(),
