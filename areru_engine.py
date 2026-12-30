@@ -787,9 +787,12 @@ def build_predictions(target_str, runners, history=None, weights=None, calibrati
         for kind in ('ワイド','馬連','三連複'):
             result.loc[skip_mask,f'{kind}判定']='見送り'
 
-    # Track B edge: 指数上位3頭BOX。S/A×指数GAP>=7 のワイドBOX3が
-    # 588Rで回収111%（Jul/Nov-Decとも黒）。印ベースは馬連で崩れるため指数上位に固定。
-    BOX_GAP_MIN = 7.0
+    # Track B edge: 指数上位3頭BOX。
+    # ワイド: S/A×GAP>=6 → 回収~111% / LODO>=100% / n=63
+    # ポートフォリオ(W6 else 馬連買い×GAP>=7): n=95, 回収109.7%, 両期間黒
+    # 印ベースは馬連で崩れるため指数上位に固定。
+    BOX_WIDE_GAP_MIN = 6.0
+    BOX_UMAREN_GAP_MIN = 7.0
     score_box: dict[str, dict] = {}
     if not sd.empty and {"race_id", "AREru指数", "馬名"}.issubset(sd.columns):
         for rid, g in sd.groupby("race_id"):
@@ -814,30 +817,32 @@ def build_predictions(target_str, runners, history=None, weights=None, calibrati
         box_gap.append(round(gap, 2))
         if (
             row["勝負ランク"] in ("S", "A")
-            and gap >= BOX_GAP_MIN
+            and gap >= BOX_WIDE_GAP_MIN
             and trio.count("－") >= 1
         ):
             box_strategy.append("ワイドBOX3")
             box_note.append(
-                f"S/Aかつ指数GAP{gap:.1f}≥{BOX_GAP_MIN:.0f}。"
-                "オフラインでワイド3頭BOXが期間分割でも回収プラス。"
+                f"S/Aかつ指数GAP{gap:.1f}≥{BOX_WIDE_GAP_MIN:.0f}。"
+                "オフラインでワイド3頭BOXがLODOでも回収プラス。"
             )
         elif (
             str(row.get("馬連判定")) == "買い候補"
-            and gap >= BOX_GAP_MIN
+            and gap >= BOX_UMAREN_GAP_MIN
             and trio.count("－") >= 1
         ):
             box_strategy.append("馬連BOX3")
             box_note.append(
-                f"馬連買い候補かつ指数GAP{gap:.1f}≥{BOX_GAP_MIN:.0f}。"
-                "指数上位3頭BOXが相対的にマシ。"
+                f"馬連買い候補かつ指数GAP{gap:.1f}≥{BOX_UMAREN_GAP_MIN:.0f}。"
+                "ワイド条件外の次点。指数上位3頭BOX。"
             )
         else:
             box_strategy.append("見送り")
             if trio.count("－") < 1:
                 box_note.append("BOX条件不足")
-            elif gap < BOX_GAP_MIN:
-                box_note.append(f"指数GAP{gap:.1f}<{BOX_GAP_MIN:.0f}のため見送り")
+            elif row["勝負ランク"] in ("S", "A") and gap < BOX_WIDE_GAP_MIN:
+                box_note.append(f"指数GAP{gap:.1f}<{BOX_WIDE_GAP_MIN:.0f}のため見送り")
+            elif gap < BOX_UMAREN_GAP_MIN:
+                box_note.append(f"指数GAP{gap:.1f}<{BOX_UMAREN_GAP_MIN:.0f}のため見送り")
             else:
                 box_note.append("BOX条件不足")
     result["BOX3頭"] = box3

@@ -7,7 +7,9 @@
 フィルタ例: S/A、買い候補、指数GAP、1人気オッズ、自信度 など。
 払戻は netkeiba 結果ページから取得し data/payouts.csv にキャッシュする。
 
-最良エッジ（588R）: ワイドBOX3 × S/A × 指数GAP>=7 → 回収 ~111%（期間分割でも黒）。
+最良エッジ（588R）:
+  ワイドBOX3 × S/A × 指数GAP>=6 → 回収 ~111%（LODO min>=100%）
+  ポートフォリオ: 上記 else 馬連買い×GAP>=7 → n=95 / 回収 ~110%
 """
 from __future__ import annotations
 
