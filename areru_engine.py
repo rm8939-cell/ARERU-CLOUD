@@ -786,5 +786,39 @@ def build_predictions(target_str, runners, history=None, weights=None, calibrati
         result.loc[skip_mask,'馬券戦略理由']='Cランクのため見送り。資金温存を優先。'
         for kind in ('ワイド','馬連','三連複'):
             result.loc[skip_mask,f'{kind}判定']='見送り'
+
+    # Track B: S/A はワイド・馬連の3頭BOXが相対回収最良（588Rオフライン）。
+    box3=[]; box_strategy=[]; box_note=[]
+    for _,row in result.iterrows():
+        names=[str(row['本命'])]
+        try:
+            marks=json.loads(row['印データ']) if isinstance(row['印データ'],str) else (row['印データ'] or [])
+        except Exception:
+            marks=[]
+        for m in marks[:2]:
+            nm=str(m.get('馬名') or '')
+            if nm and nm not in names:
+                names.append(nm)
+        while len(names)<3:
+            names.append('')
+        trio=' － '.join(n for n in names[:3] if n)
+        box3.append(trio)
+        if row['勝負ランク'] in ('S','A') and trio.count('－')>=1:
+            box_strategy.append('ワイドBOX3')
+            box_note.append('S/A向け。オフラインでワイド3頭BOXが相対回収最良。')
+        elif str(row.get('馬連判定'))=='買い候補' and trio.count('－')>=1:
+            box_strategy.append('馬連BOX3')
+            box_note.append('馬連買い候補向け。3頭BOXが4頭より回収が良い。')
+        else:
+            box_strategy.append('見送り')
+            box_note.append('BOX条件不足')
+    result['BOX3頭']=box3
+    result['BOX戦略']=box_strategy
+    result['BOX理由']=box_note
+    # S/A は推奨券種をワイド寄りに（同点時）
+    sa=result['勝負ランク'].isin(['S','A']) & result['BOX戦略'].eq('ワイドBOX3')
+    if sa.any():
+        result.loc[sa,'推奨券種']='ワイド'
+        result.loc[sa,'馬券戦略理由']=result.loc[sa,'馬券戦略理由'].astype(str) + ' / TrackB: ワイドBOX3推奨'
     return result,sd
 
