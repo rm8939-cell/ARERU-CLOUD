@@ -10,7 +10,7 @@ DATA_DIR=Path('data'); CONFIG_FILE=DATA_DIR/'areru_v2_config.json'
 DEFAULT_WEIGHTS={'performance':0.38,'upset':0.08,'consistency':0.22,'trend':0.12,'value':0.08,'context':0.12}
 # 指数と市場の差を縮めるキャリブレーション（レース内で適用）。
 # Julyオフライン: index23%→約31-34%、人気36%に接近。
-DEFAULT_CALIBRATION={'market_weight':0.55,'speed_weight':0.15}
+DEFAULT_CALIBRATION={'market_weight':0.60,'speed_weight':0.15}
 RECENCY=np.array([1.0,.82,.65,.48,.34])
 
 def clean_name(x): return re.sub(r'[\s\u3000]+','',str(x)).strip()
@@ -36,7 +36,7 @@ def load_calibration():
                     cfg[k]=float(raw[k])
         except Exception:
             pass
-    mw=clamp(cfg.get('market_weight',0.55),0,0.7)
+    mw=clamp(cfg.get('market_weight',0.60),0,0.7)
     sw=clamp(cfg.get('speed_weight',0.15),0,0.4)
     if mw+sw>0.75:
         # 指数側を最低25%残す
@@ -317,7 +317,7 @@ def calibrate_race_scores(g: pd.DataFrame, calibration: dict | None = None) -> p
     """
     g=g.copy()
     cal=calibration or load_calibration()
-    mw=float(cal.get('market_weight', 0.55))
+    mw=float(cal.get('market_weight', 0.60))
     sw=float(cal.get('speed_weight', 0.15))
     market, market_src=_market_scores(g)
     speed=_speed_fig_scores(g)

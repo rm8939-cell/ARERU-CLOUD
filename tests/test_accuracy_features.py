@@ -81,11 +81,11 @@ class CalibrationTests(unittest.TestCase):
             "距離3": ["", "", "", "", ""],
             "理由": ["a", "b", "c", "d", "e"],
         })
-        out = calibrate_race_scores(g, {"market_weight": 0.55, "speed_weight": 0.15})
+        out = calibrate_race_scores(g, {"market_weight": 0.60, "speed_weight": 0.15})
         self.assertIn("因子_speed", out.columns)
         self.assertIn("因子_market", out.columns)
         self.assertIn("AREru指数_raw", out.columns)
-        # 人気1番が校正後は穴馬より上になる（市場比重0.55）
+        # 人気1番が校正後は穴馬より上になる（市場比重0.60）
         fav = float(out.loc[out["馬名"] == "人気馬", "AREru指数"].iloc[0])
         long = float(out.loc[out["馬名"] == "穴馬", "AREru指数"].iloc[0])
         self.assertGreater(fav, 60)

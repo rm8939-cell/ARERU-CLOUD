@@ -9,9 +9,9 @@
     "context": 0.12
   },
   "calibration": {
-    "market_weight": 0.55,
+    "market_weight": 0.60,
     "speed_weight": 0.15
   },
   "status": "p0_accuracy_gap_close",
-  "note": "指数にレース内の市場(人気/オッズ)とスピード時計を混ぜ、本命的中を市場水準へ寄せる。指数側は最低25%残す。market0.55でJuly本命~34%。"
+  "note": "指数にレース内の市場(人気/オッズ)とスピード時計を混ぜ、本命的中を市場水準へ寄せる。指数側は最低25%残す。market0.60でJuly本命は人気と同率~36%。"
 }
