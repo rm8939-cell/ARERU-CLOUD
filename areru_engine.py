@@ -8,11 +8,13 @@ DATA_DIR=Path('data'); CONFIG_FILE=DATA_DIR/'areru_v2_config.json'
 # 過去開催の検証で upset/value 過重視は本命精度を下げたため、
 # 近走パフォーマンスと安定感を厚めにした。
 DEFAULT_WEIGHTS={'performance':0.38,'upset':0.08,'consistency':0.22,'trend':0.12,'value':0.08,'context':0.12}
-# 市場を事前分布とし、距離適性・着差フォームのレース内残差で人気を超える。
-# July LODO: 人気36.1% → 残差校正 36.6%（in-sample 37.5%）。
+# 市場を事前分布とし、距離/開催地/クラスのレース内残差で僅かに人気を超える。
+# 588R LODO: 人気34.9% → 35.0%。強いJuly向け残差は汎化しないため軽量化。
 DEFAULT_CALIBRATION={
-    'dist_residual':0.50,
-    'margin_residual':0.25,
+    'dist_residual':0.25,
+    'margin_residual':0.00,
+    'venue_residual':0.15,
+    'class_residual':0.15,
     'speed_residual':0.00,
 }
 RECENCY=np.array([1.0,.82,.65,.48,.34])
@@ -42,8 +44,10 @@ def load_calibration():
         except Exception:
             pass
     return {
-        'dist_residual':clamp(cfg.get('dist_residual',0.50),0,2.0),
-        'margin_residual':clamp(cfg.get('margin_residual',0.25),0,2.0),
+        'dist_residual':clamp(cfg.get('dist_residual',0.25),0,2.0),
+        'margin_residual':clamp(cfg.get('margin_residual',0.0),0,2.0),
+        'venue_residual':clamp(cfg.get('venue_residual',0.15),0,2.0),
+        'class_residual':clamp(cfg.get('class_residual',0.15),0,2.0),
         'speed_residual':clamp(cfg.get('speed_residual',0.0),0,1.0),
     }
 
@@ -211,6 +215,33 @@ def _margin_form_score(row) -> float:
                 m=re.search(r'(\d+(?:\.\d+)?)', ms)
                 if m and float(m.group(1))<=0.3: score+=0.9
     return float(score/n) if n else float('nan')
+
+
+def _venue_fit_rate(row) -> float:
+    """本日開催地での近走3着内率。"""
+    ven=str(row.get('開催地') or '').strip()
+    if not ven: return float('nan')
+    hits=tot=0
+    for i in range(1,6):
+        if str(row.get(f'場{i}') or '').strip()!=ven: continue
+        tot+=1
+        f=num(row.get(f'着順{i}'))
+        if pd.notna(f) and f<=3: hits+=1
+    return float(hits/tot) if tot else float('nan')
+
+
+def _class_form_score(row) -> float:
+    """クラス補正付き近走フォーム（本日クラス基準）。"""
+    today=class_level(row.get('レース名'))
+    scores=[]; wsum=0.0
+    for i,w in enumerate(RECENCY, start=1):
+        fin=num(row.get(f'着順{i}'))
+        if pd.isna(fin): continue
+        cls=class_level(row.get(f'レース名{i}'))
+        q=max(0.0, 10.0-min(float(fin),10.0))
+        scores.append(q*(1.0+0.12*(cls-today))*float(w))
+        wsum+=float(w)
+    return float(sum(scores)/wsum) if wsum else float('nan')
 
 
 def detail_features(row) -> tuple[float, list[str]]:
@@ -406,8 +437,10 @@ def calibrate_race_scores(g: pd.DataFrame, calibration: dict | None = None) -> p
     # 旧blendキーが来た場合は残差既定にフォールバック
     if 'dist_residual' not in cal and 'market_weight' in cal:
         cal=load_calibration()
-    dist_w=float(cal.get('dist_residual', 0.50))
-    marg_w=float(cal.get('margin_residual', 0.25))
+    dist_w=float(cal.get('dist_residual', 0.25))
+    marg_w=float(cal.get('margin_residual', 0.0))
+    venue_w=float(cal.get('venue_residual', 0.15))
+    class_w=float(cal.get('class_residual', 0.15))
     speed_w=float(cal.get('speed_residual', 0.0))
 
     raw=g['AREru指数'].astype(float).to_numpy()
@@ -416,16 +449,28 @@ def calibrate_race_scores(g: pd.DataFrame, calibration: dict | None = None) -> p
     speed=_speed_fig_scores(g)
     dist=np.asarray([_distance_fit_rate(row) for _,row in g.iterrows()], dtype=float)
     marg=np.asarray([_margin_form_score(row) for _,row in g.iterrows()], dtype=float)
+    venue=np.asarray([_venue_fit_rate(row) for _,row in g.iterrows()], dtype=float)
+    cls=np.asarray([_class_form_score(row) for _,row in g.iterrows()], dtype=float)
     dist_z=_race_zscores(dist)
     marg_z=_race_zscores(marg)
+    venue_z=_race_zscores(venue)
+    class_z=_race_zscores(cls)
     speed_z=_race_zscores(np.where(np.isnan(speed), np.nan, speed))
 
     g['因子_speed']=np.round(speed, 1)
     g['因子_market']=np.round(market, 1)
     g['因子_dist']=np.round(np.nan_to_num(dist, nan=0.0)*100, 1)
     g['因子_margin']=np.round(np.nan_to_num(marg, nan=0.0)*50, 1)
+    g['因子_venue']=np.round(np.nan_to_num(venue, nan=0.0)*100, 1)
+    g['因子_class']=np.round(np.nan_to_num(cls, nan=0.0)*10, 1)
 
-    residual=(dist_w*5.0)*dist_z + (marg_w*5.0)*marg_z + (speed_w*5.0)*speed_z
+    residual=(
+        (dist_w*5.0)*dist_z
+        + (marg_w*5.0)*marg_z
+        + (venue_w*5.0)*venue_z
+        + (class_w*5.0)*class_z
+        + (speed_w*5.0)*speed_z
+    )
     if market_src:
         blended=market + residual
         tag=f'市場残差({market_src})'

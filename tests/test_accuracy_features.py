@@ -91,11 +91,14 @@ class CalibrationTests(unittest.TestCase):
             "理由": ["a", "b", "c", "d", "e"],
         })
         out = calibrate_race_scores(g, {
-            "dist_residual": 0.50, "margin_residual": 0.25, "speed_residual": 0.0,
+            "dist_residual": 0.25, "margin_residual": 0.0,
+            "venue_residual": 0.15, "class_residual": 0.15, "speed_residual": 0.0,
         })
         self.assertIn("因子_market", out.columns)
         self.assertIn("AREru指数_raw", out.columns)
         self.assertIn("因子_dist", out.columns)
+        self.assertIn("因子_venue", out.columns)
+        self.assertIn("因子_class", out.columns)
         fav = float(out.loc[out["馬名"] == "人気馬", "AREru指数"].iloc[0])
         fit = float(out.loc[out["馬名"] == "適性馬", "AREru指数"].iloc[0])
         # 市場土台なので両者とも高水準。適性残差で適性馬が並ぶか上回る
