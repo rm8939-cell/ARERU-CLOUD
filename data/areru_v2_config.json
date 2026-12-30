@@ -1,5 +1,5 @@
 {
-  "version": "2.1",
+  "version": "2.2",
   "weights": {
     "performance": 0.38,
     "upset": 0.08,
@@ -8,6 +8,10 @@
     "value": 0.08,
     "context": 0.12
   },
-  "status": "p0_predict_improve",
-  "note": "upset/value過重視を抑え、performance/consistency中心。レース選定は自信度ベース。実着順は評価専用。"
+  "calibration": {
+    "market_weight": 0.45,
+    "speed_weight": 0.15
+  },
+  "status": "p0_accuracy_gap_close",
+  "note": "指数にレース内の市場(人気/オッズ)とスピード時計を混ぜ、本命的中を市場水準へ寄せる。指数側は最低25%残す。"
 }

@@ -14,6 +14,8 @@ if str(ROOT) not in sys.path:
 from areru_engine import (
     _parse_ageru_sec,
     _parse_pass_pos,
+    _parse_time_sec,
+    calibrate_race_scores,
     context_features,
     detail_features,
     parse_date,
@@ -56,6 +58,39 @@ class ParseHelpersTests(unittest.TestCase):
         self.assertTrue(pd.isna(_parse_ageru_sec("--")))
         self.assertAlmostEqual(_parse_pass_pos("3-4-5"), 5.0)
         self.assertAlmostEqual(_parse_pass_pos("2-2"), 2.0)
+
+    def test_parse_time_sec(self):
+        self.assertAlmostEqual(_parse_time_sec("1:33.5"), 93.5)
+        self.assertAlmostEqual(_parse_time_sec("93.5"), 93.5)
+        self.assertTrue(pd.isna(_parse_time_sec("--")))
+
+
+class CalibrationTests(unittest.TestCase):
+    def test_market_blend_lifts_favorite(self):
+        g = pd.DataFrame({
+            "race_id": ["r1"] * 5,
+            "馬名": ["人気馬", "穴馬", "C", "D", "E"],
+            "AREru指数": [52.0, 70.0, 55.0, 50.0, 48.0],
+            "人気": [1, 8, 3, 4, 5],
+            "単勝オッズ": [2.1, 25.0, 6.0, 8.0, 10.0],
+            "タイム1": ["1:34.0", "1:36.0", "1:35.0", "1:35.5", "1:35.8"],
+            "距離1": ["芝1600", "芝1600", "芝1600", "芝1600", "芝1600"],
+            "タイム2": ["1:34.2", "1:36.2", "1:35.1", "1:35.6", "1:35.9"],
+            "距離2": ["芝1600", "芝1600", "芝1600", "芝1600", "芝1600"],
+            "タイム3": ["", "", "", "", ""],
+            "距離3": ["", "", "", "", ""],
+            "理由": ["a", "b", "c", "d", "e"],
+        })
+        out = calibrate_race_scores(g, {"market_weight": 0.45, "speed_weight": 0.15})
+        self.assertIn("因子_speed", out.columns)
+        self.assertIn("因子_market", out.columns)
+        self.assertIn("AREru指数_raw", out.columns)
+        # 人気1番が校正後は穴馬より上、または差が縮小して本命候補になる
+        fav = float(out.loc[out["馬名"] == "人気馬", "AREru指数"].iloc[0])
+        long = float(out.loc[out["馬名"] == "穴馬", "AREru指数"].iloc[0])
+        self.assertGreater(fav, 60)
+        self.assertGreater(fav, long - 5)
+        self.assertTrue(out["理由"].str.contains("市場補正").all())
 
 
 class ContextTodayTests(unittest.TestCase):

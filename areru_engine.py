@@ -8,6 +8,9 @@ DATA_DIR=Path('data'); CONFIG_FILE=DATA_DIR/'areru_v2_config.json'
 # 過去開催の検証で upset/value 過重視は本命精度を下げたため、
 # 近走パフォーマンスと安定感を厚めにした。
 DEFAULT_WEIGHTS={'performance':0.38,'upset':0.08,'consistency':0.22,'trend':0.12,'value':0.08,'context':0.12}
+# 指数と市場の差を縮めるキャリブレーション（レース内で適用）。
+# Julyオフライン: index23%→約31-34%、人気36%に接近。
+DEFAULT_CALIBRATION={'market_weight':0.45,'speed_weight':0.15}
 RECENCY=np.array([1.0,.82,.65,.48,.34])
 
 def clean_name(x): return re.sub(r'[\s\u3000]+','',str(x)).strip()
@@ -22,6 +25,23 @@ def load_weights():
         try: return {**DEFAULT_WEIGHTS,**json.loads(CONFIG_FILE.read_text(encoding='utf-8')).get('weights',{})}
         except Exception: pass
     return DEFAULT_WEIGHTS.copy()
+
+def load_calibration():
+    cfg=DEFAULT_CALIBRATION.copy()
+    if CONFIG_FILE.exists():
+        try:
+            raw=json.loads(CONFIG_FILE.read_text(encoding='utf-8')).get('calibration',{}) or {}
+            for k in DEFAULT_CALIBRATION:
+                if k in raw:
+                    cfg[k]=float(raw[k])
+        except Exception:
+            pass
+    mw=clamp(cfg.get('market_weight',0.45),0,0.7)
+    sw=clamp(cfg.get('speed_weight',0.15),0,0.4)
+    if mw+sw>0.75:
+        # 指数側を最低25%残す
+        scale=0.75/(mw+sw); mw*=scale; sw*=scale
+    return {'market_weight':mw,'speed_weight':sw}
 
 def weighted(vals):
     vals=np.asarray(vals,dtype=float); ok=~np.isnan(vals)
@@ -63,6 +83,28 @@ def _parse_ageru_sec(v) -> float:
         return float('nan')
     # 常識レンジ外は無視
     return x if 30.0 <= x <= 45.0 else float('nan')
+
+
+def _parse_time_sec(v) -> float:
+    """走破タイム → 秒。1:33.5 / 93.5 両対応。"""
+    s=str(v or '').strip()
+    if not s or s in {'--','**','-','nan'}: return float('nan')
+    m=re.match(r'^(\d+):(\d+(?:\.\d+)?)$', s)
+    if m:
+        try: return int(m.group(1))*60 + float(m.group(2))
+        except ValueError: return float('nan')
+    try:
+        x=float(s)
+    except ValueError:
+        return float('nan')
+    return x if 40.0 <= x <= 360.0 else float('nan')
+
+
+def _parse_distance_m(v) -> float:
+    m=re.search(r'(\d{3,4})', str(v or ''))
+    if not m: return float('nan')
+    try: return float(m.group(1))
+    except ValueError: return float('nan')
 
 
 def _parse_pass_pos(v) -> float:
@@ -224,6 +266,80 @@ def _last3f_scores(g: pd.DataFrame) -> np.ndarray:
     return np.asarray(out,dtype=float)
 
 
+def _raw_speed_per_200(row) -> float:
+    """近3走の秒/200m平均。速いほど小さい。欠損は nan。"""
+    vals=[]
+    for i in range(1,4):
+        t=_parse_time_sec(row.get(f'タイム{i}'))
+        d=_parse_distance_m(row.get(f'距離{i}'))
+        if np.isnan(t) or np.isnan(d) or d<=0: continue
+        vals.append(t/(d/200.0))
+    return float(np.mean(vals)) if vals else float('nan')
+
+
+def _speed_fig_scores(g: pd.DataFrame) -> np.ndarray:
+    """レース内相対のスピード指数（0-100）。時計欠損は中立50。"""
+    raw=np.asarray([_raw_speed_per_200(row) for _,row in g.iterrows()], dtype=float)
+    ok=~np.isnan(raw)
+    out=np.full(len(g), 50.0, dtype=float)
+    if ok.sum() < 2:
+        return out
+    med=float(np.nanmedian(raw))
+    # 中央より 0.5秒/200m 速い → +15 程度
+    scored=50.0 - (raw - med) * 30.0
+    out[ok]=np.clip(scored[ok], 5.0, 95.0)
+    return out
+
+
+def _market_scores(g: pd.DataFrame) -> tuple[np.ndarray, str]:
+    """人気優先、なければ単勝オッズから市場スコア。"""
+    pop=num(g['人気']) if '人気' in g.columns else pd.Series(np.nan, index=g.index)
+    if pop.notna().sum() >= max(3, int(len(g)*0.4)):
+        # 1人気=95, 5人気=75, 10人気=50, 18人気=10
+        scores=(100.0 - pop.clip(1, 18) * 5.0).fillna(50.0).to_numpy(dtype=float)
+        return scores, '人気'
+    odds=num(g['単勝オッズ']) if '単勝オッズ' in g.columns else pd.Series(np.nan, index=g.index)
+    if odds.notna().sum() >= max(3, int(len(g)*0.4)):
+        imp=(1.0 / odds.clip(lower=1.05)).fillna(0.0).to_numpy(dtype=float)
+        # レース内で 20-80 に正規化
+        mn, mx = float(imp.min()), float(imp.max())
+        if mx - mn < 1e-12:
+            return np.full(len(g), 50.0), 'オッズ'
+        norm=20.0 + 60.0 * (imp - mn) / (mx - mn)
+        return norm, 'オッズ'
+    return np.full(len(g), 50.0, dtype=float), ''
+
+
+def calibrate_race_scores(g: pd.DataFrame, calibration: dict | None = None) -> pd.DataFrame:
+    """レース単位で指数へ市場・スピードを混ぜ、本命精度を市場へ寄せる。
+
+    呼び出し元の index は維持する（sd への書き戻し用）。
+    """
+    g=g.copy()
+    cal=calibration or load_calibration()
+    mw=float(cal.get('market_weight', 0.45))
+    sw=float(cal.get('speed_weight', 0.15))
+    market, market_src=_market_scores(g)
+    speed=_speed_fig_scores(g)
+    g['因子_speed']=np.round(speed, 1)
+    g['因子_market']=np.round(market, 1)
+    if not market_src:
+        mw=0.0
+    iw=max(0.25, 1.0 - mw - sw)
+    # 市場が無いときは speed のみ、両方無ければそのまま
+    if mw<=0 and sw<=0:
+        return g
+    raw=g['AREru指数'].astype(float).to_numpy()
+    g['AREru指数_raw']=np.round(raw, 2)
+    blended=iw * raw + mw * market + sw * speed
+    g['AREru指数']=np.round(np.clip(blended, 0, 100), 2)
+    # 理由にキャリブレーション痕跡を残す
+    if '理由' in g.columns and market_src:
+        tag=f'市場補正({market_src})'
+        g['理由']=g['理由'].astype(str).map(lambda s: s if tag in s else (f'{s} / {tag}' if s and s!='nan' else tag))
+    return g
+
+
 def _pace_pos_scores(g: pd.DataFrame) -> np.ndarray:
     """通過順位 → 先行寄りスコア（小さい通過ほど高い）。欠損は50。"""
     out=[]
@@ -346,8 +462,10 @@ def race_confidence(main_place, clarity, chaos, spread, top_edge, top_are=60.0):
     return clamp(score, 1, 99)
 
 
-def build_predictions(target_str, runners, history=None, weights=None):
-    target=pd.Timestamp(target_str); weights=weights or load_weights(); r=runners.copy()
+def build_predictions(target_str, runners, history=None, weights=None, calibration=None):
+    target=pd.Timestamp(target_str); weights=weights or load_weights()
+    calibration=calibration or load_calibration()
+    r=runners.copy()
     r['_date']=parse_date(r['日付']); r=r[r['_date'].dt.normalize()==target.normalize()].copy()
     if r.empty: raise ValueError(f'{target_str} の出走データがありません')
     if history is not None:
@@ -357,14 +475,22 @@ def build_predictions(target_str, runners, history=None, weights=None):
         s,f,why=score_runner(row,history,target,weights)
         x=row.to_dict(); x.update({'AREru指数':round(s,2),**{f'因子_{k}':round(v,1) for k,v in f.items()},'理由':' / '.join(dict.fromkeys(why[:4])) or '総合評価'})
         scored.append(x)
-    sd=pd.DataFrame(scored); out=[]
-    for race_id,g0 in sd.groupby('race_id',sort=False):
+    sd_raw=pd.DataFrame(scored)
+    calibrated_parts=[]; out=[]
+    for race_id,g0 in sd_raw.groupby('race_id',sort=False):
+        # レース内で市場・スピードを混ぜてから SIM / 印を作る
+        g0=calibrate_race_scores(g0, calibration)
+        calibrated_parts.append(g0)
         g, orders=simulate_race(g0.sort_values('AREru指数',ascending=False),20000); n=len(g)
+        # 本命・印は校正後指数。自信度/S選定は生指数の差で差別化し、市場一色の頭打ちを防ぐ。
         top=float(g['AREru指数'].iloc[0])
-        spread=float(top-g['AREru指数'].median())
-        top_edge=float(top-g['AREru指数'].iloc[1]) if n>=2 else 0.0
+        has_raw='AREru指数_raw' in g.columns
+        signal=g['AREru指数_raw'].astype(float) if has_raw else g['AREru指数'].astype(float)
+        sig_sorted=signal.sort_values(ascending=False)
+        spread=float(sig_sorted.iloc[0]-signal.median())
+        top_edge=float(sig_sorted.iloc[0]-sig_sorted.iloc[1]) if n>=2 else 0.0
         upset_share=float((g['因子_upset']>=65).mean())
-        chaos=clamp(35+(75-top)*.8+(18-max(spread,1))*.9+upset_share*22)
+        chaos=clamp(35+(75-float(sig_sorted.iloc[0]))*.8+(18-max(spread,1))*.9+upset_share*22)
         p1=num(g['人気1']) if '人気1' in g else pd.Series(np.nan,index=g.index)
         danger_score=pd.Series(50,index=g.index,dtype=float)+(g['AREru指数'].max()-g['AREru指数'])*.8+np.where(p1<=3,12,0)-(g['因子_upset']-50)*.35
         danger_idx=danger_score.idxmax(); danger=g.loc[danger_idx]
@@ -379,7 +505,15 @@ def build_predictions(target_str, runners, history=None, weights=None):
             mark_rows.append({'印':mark,'馬名':str(x['馬名']),'3着内率':round(float(x['SIM3着内率']),1),'理由':str(x['理由'])})
         main_place=float(main['SIM3着内率']); alt_place=float(ranked['SIM3着内率'].max()) if len(ranked) else 0
         clarity=max(0.0,float(main['SIM3着内率'])-float(g['SIM3着内率'].median()))
-        conf=race_confidence(main_place,clarity,chaos,spread,top_edge,top_are=float(main['AREru指数']))
+        raw_top_name=str(g.loc[signal.idxmax(),'馬名']) if n else ''
+        agree = (not has_raw) or (str(main['馬名']) == raw_top_name)
+        # 市場補正でSIMが張り付くので、生指数と本命が一致しないレースは自信を抑える
+        if has_raw and not agree:
+            main_place*=0.72
+            clarity*=0.55
+        elif has_raw and agree:
+            clarity=max(clarity, spread*1.1)
+        conf=race_confidence(main_place,clarity,chaos,spread,top_edge,top_are=float(sig_sorted.iloc[0]))
         # 買い基礎値は自信度中心。波乱は減点。
         bet=clamp(conf*0.70 + main_place*0.18 + alt_place*0.12 - max(0.0,chaos-55)*0.35)
         if bet>=80: bet_label='勝負'; bet_class='battle'
@@ -456,6 +590,7 @@ def build_predictions(target_str, runners, history=None, weights=None):
           'データ頭数':n})
 
     result=pd.DataFrame(out).sort_values(['開催地','レース']).reset_index(drop=True)
+    sd=pd.concat(calibrated_parts, ignore_index=True) if calibrated_parts else sd_raw
 
     # 開催日内は自信度で相対順位化。S/A枠は必ず残し、明らかに崩れたレースだけ降格。
     # BET期待値は後で表示用に上書きするため、先に基礎値を確定する。
