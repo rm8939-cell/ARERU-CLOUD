@@ -271,6 +271,12 @@ class NetkeibaClient:
                 out[name] = finish
         return out
 
+    def fetch_payouts(self, race_id: str) -> list[dict[str, Any]]:
+        """結果ページから券種別払戻を取得。"""
+        url = f"{BASE}/race/result.html?race_id={race_id}"
+        soup = self._soup(url)
+        return _parse_payout_tables(soup)
+
     def fetch_result(self, race_id: str) -> dict[str, Any]:
         url = f"{BASE}/race/result.html?race_id={race_id}"
         html = self._get(url).text
@@ -534,3 +540,95 @@ def yyyymmdd(date_str: str) -> str:
 def iso_from_yyyymmdd(value: str) -> str:
     v = re.sub(r"\D", "", value)
     return f"{v[0:4]}-{v[4:6]}-{v[6:8]}"
+
+
+def _parse_yen(text: str) -> Optional[int]:
+    m = re.search(r"([\d,]+)", str(text or ""))
+    if not m:
+        return None
+    try:
+        return int(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _normalize_bet_type(label: str) -> str:
+    t = str(label).strip().replace("３", "3").replace("　", "")
+    mapping = {
+        "単勝": "単勝",
+        "複勝": "複勝",
+        "枠連": "枠連",
+        "馬連": "馬連",
+        "ワイド": "ワイド",
+        "馬単": "馬単",
+        "3連複": "三連複",
+        "三連複": "三連複",
+        "3連単": "三連単",
+        "三連単": "三連単",
+    }
+    return mapping.get(t, t)
+
+
+def _parse_payout_tables(soup: BeautifulSoup) -> list[dict]:
+    """Payout_Detail_Table から券種別払戻を抽出。"""
+    out: list[dict] = []
+    for table in soup.select("table.Payout_Detail_Table"):
+        for tr in table.select("tr"):
+            th = tr.select_one("th")
+            if not th:
+                continue
+            bet_type = _normalize_bet_type(th.get_text(strip=True))
+            result_td = tr.select_one("td.Result")
+            payout_td = tr.select_one("td.Payout")
+            ninki_td = tr.select_one("td.Ninki")
+            if result_td is None or payout_td is None:
+                continue
+
+            combos: list[str] = []
+            for ul in result_td.select("ul"):
+                nums = re.findall(r"\d+", ul.get_text(" ", strip=True))
+                if nums:
+                    combos.append("-".join(nums))
+            if not combos:
+                nums = [
+                    d.get_text(strip=True)
+                    for d in result_td.select("div")
+                    if d.get_text(strip=True).isdigit()
+                ]
+                if bet_type == "複勝":
+                    combos = nums[:]
+                elif nums:
+                    combos = ["-".join(nums)]
+
+            pays = [_parse_yen(x) for x in re.findall(r"[\d,]+円", payout_td.get_text(" ", strip=True))]
+            pays = [p for p in pays if p is not None]
+            ninkis = re.findall(r"\d+", ninki_td.get_text(" ", strip=True) if ninki_td else "")
+
+            if bet_type == "複勝":
+                for i, combo in enumerate(combos):
+                    out.append({
+                        "bet_type": bet_type,
+                        "combination": str(combo),
+                        "payout": pays[i] if i < len(pays) else (pays[0] if pays else None),
+                        "ninki": ninkis[i] if i < len(ninkis) else "",
+                    })
+                continue
+
+            if bet_type == "ワイド" and len(combos) == len(pays) and combos:
+                for i, combo in enumerate(combos):
+                    out.append({
+                        "bet_type": bet_type,
+                        "combination": combo,
+                        "payout": pays[i],
+                        "ninki": ninkis[i] if i < len(ninkis) else "",
+                    })
+                continue
+
+            if combos:
+                out.append({
+                    "bet_type": bet_type,
+                    "combination": combos[0],
+                    "payout": pays[0] if pays else None,
+                    "ninki": ninkis[0] if ninkis else "",
+                })
+    return out

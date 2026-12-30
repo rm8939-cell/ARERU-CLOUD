@@ -1,0 +1,10 @@
+﻿strategy,n,roi,boot_p05,lodo_min,jul,novdec,note
+PORT W6/U7 BOX3 (current),95,109.7,89.5,103.6,114.8,106.3,baseline
+W-only GAP>=6 BOX3,63,111.3,88.6,100.3,132.3,100.1,less volume
+PORT W6 nagashi2/U7,95,100.1,79.1,94.4,102.2,98.6,worse than BOX
+PORT adapt nagashi<8 else BOX,95,110.3,88.8,104.2,,,no boot lift
+馬単BOX2 W6,63,94.2,52.7,75.1,108.2,86.7,reject
+枠連 BOX W6,59,102.0,74.2,,,,reject
+単勝 W6,63,65.7,46.5,62.0,60.5,68.5,reject
+複勝 W6,63,84.4,72.4,82.0,81.8,85.9,reject
+varstake PORT gap>=8 x2,95,111.5,89.4,,,,mean↑ boot flat
