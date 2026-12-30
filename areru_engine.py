@@ -788,12 +788,11 @@ def build_predictions(target_str, runners, history=None, weights=None, calibrati
             result.loc[skip_mask,f'{kind}判定']='見送り'
 
     # Track B edge: 指数上位3頭BOX。
-    # ワイド本線: S/A×GAP>=6×1人気オッズ<2.5×raw一致
-    #   → n=45 / 回収~130% / bootstrap5%~100% / 両期間・会場LODOとも黒
-    # 馬連は S/A×GAP6 宇宙の外だけ（ワイド条件落ちのフォールバックは回収を溶かす）
+    # ワイド本線: S/A×GAP>=6×1人気オッズ<2.8×raw一致
+    #   → n=50 / 回収~130% / bootstrap5%≥100% / 両期間・会場LODOとも黒
+    # 馬連BOXは推奨しない（付けると PORT の boot5% が100%を割る）。馬連判定自体は残す。
     BOX_WIDE_GAP_MIN = 6.0
-    BOX_UMAREN_GAP_MIN = 7.0
-    BOX_FAV_ODDS_MAX = 2.5
+    BOX_FAV_ODDS_MAX = 2.8
     score_box: dict[str, dict] = {}
     if not sd.empty and {"race_id", "AREru指数", "馬名"}.issubset(sd.columns):
         for rid, g in sd.groupby("race_id"):
@@ -845,23 +844,11 @@ def build_predictions(target_str, runners, history=None, weights=None, calibrati
             and raw_agree
             and trio.count("－") >= 1
         )
-        umaren_ok = (
-            (not sa_gap)
-            and str(row.get("馬連判定")) == "買い候補"
-            and gap >= BOX_UMAREN_GAP_MIN
-            and trio.count("－") >= 1
-        )
         if wide_ok:
             box_strategy.append("ワイドBOX3")
             box_note.append(
                 f"S/A×GAP{gap:.1f}≥{BOX_WIDE_GAP_MIN:.0f}×1人気{fav_odds_f:.1f}<{BOX_FAV_ODDS_MAX}"
-                f"×raw一致。boot5%≥100%の本線。"
-            )
-        elif umaren_ok:
-            box_strategy.append("馬連BOX3")
-            box_note.append(
-                f"S/A×GAP6の外で馬連買い×GAP{gap:.1f}≥{BOX_UMAREN_GAP_MIN:.0f}。"
-                "ワイド本線の希釈を避ける。"
+                f"×raw一致。boot5%≥100%の本線（n≈50/回収~130%）。"
             )
         else:
             box_strategy.append("見送り")
@@ -876,10 +863,8 @@ def build_predictions(target_str, runners, history=None, weights=None, calibrati
                 box_note.append("raw指数と1人気が不一致のためワイド見送り")
             elif row["勝負ランク"] in ("S", "A") and gap < BOX_WIDE_GAP_MIN:
                 box_note.append(f"指数GAP{gap:.1f}<{BOX_WIDE_GAP_MIN:.0f}のため見送り")
-            elif gap < BOX_UMAREN_GAP_MIN:
-                box_note.append(f"指数GAP{gap:.1f}<{BOX_UMAREN_GAP_MIN:.0f}のため見送り")
             else:
-                box_note.append("BOX条件不足")
+                box_note.append("BOX条件不足（馬連BOXはboot希釈のため非推奨）")
     result["BOX3頭"] = box3
     result["BOX戦略"] = box_strategy
     result["BOX理由"] = box_note
@@ -891,14 +876,7 @@ def build_predictions(target_str, runners, history=None, weights=None, calibrati
         result.loc[wide_box, "推奨券種"] = "ワイド"
         result.loc[wide_box, "馬券戦略理由"] = (
             result.loc[wide_box, "馬券戦略理由"].astype(str)
-            + " / TrackB: fav×rawワイドBOX3"
-        )
-    umaren_box = result["BOX戦略"].eq("馬連BOX3")
-    if umaren_box.any():
-        result.loc[umaren_box, "推奨券種"] = "馬連"
-        result.loc[umaren_box, "馬券戦略理由"] = (
-            result.loc[umaren_box, "馬券戦略理由"].astype(str)
-            + " / TrackB: SA外×GAP馬連BOX3"
+            + " / TrackB: fav<2.8×rawワイドBOX3"
         )
     return result,sd
 

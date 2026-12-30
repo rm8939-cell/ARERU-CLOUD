@@ -8,10 +8,9 @@
 払戻は netkeiba 結果ページから取得し data/payouts.csv にキャッシュする。
 
 最良エッジ（588R）:
-  ワイドBOX3 × S/A × GAP>=6 × 1人気オッズ<2.5 × raw一致
-    → n=45 / 回収~130% / bootstrap5%~100%
-  馬連は S/A×GAP6 の外のみ（フォールバックしない）
-    → ポートフォリオ n=77 / 回収~120%
+  ワイドBOX3 × S/A × GAP>=6 × 1人気オッズ<2.8 × raw一致
+    → n=50 / 回収~130% / bootstrap5%≥100%
+  馬連BOX推奨は付けない（PORTのboot5%が100%割れ）。
 """
 from __future__ import annotations
 

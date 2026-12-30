@@ -1,0 +1,4 @@
+﻿strategy,n,roi,boot_p05,lodo_min,jul,novdec,note
+W fav<2.8 raw (new),50,130.2,101.8,117.4,138.6,124.1,ship
+W fav<2.5 raw (prev),45,129.9,100.0,115.5,133.9,126.9,superseded
+W fav<2.8 raw + U outside,82,121.0,98.1,114.4,117.9,123.5,reject umaren dilutes boot
