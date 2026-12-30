@@ -1,5 +1,5 @@
 {
-  "version": "2.2",
+  "version": "2.3",
   "weights": {
     "performance": 0.38,
     "upset": 0.08,
@@ -9,9 +9,10 @@
     "context": 0.12
   },
   "calibration": {
-    "market_weight": 0.60,
-    "speed_weight": 0.15
+    "dist_residual": 0.50,
+    "margin_residual": 0.25,
+    "speed_residual": 0.0
   },
-  "status": "p0_accuracy_gap_close",
-  "note": "指数にレース内の市場(人気/オッズ)とスピード時計を混ぜ、本命的中を市場水準へ寄せる。指数側は最低25%残す。market0.60でJuly本命は人気と同率~36%。"
+  "status": "p0_beat_market",
+  "note": "市場を事前分布とし、距離適性・着差フォームのレース内残差で人気超えを狙う。July LODOで36.6%（人気36.1%）。"
 }

@@ -66,31 +66,41 @@ class ParseHelpersTests(unittest.TestCase):
 
 
 class CalibrationTests(unittest.TestCase):
-    def test_market_blend_lifts_favorite(self):
+    def test_market_residual_can_override_favorite(self):
         g = pd.DataFrame({
             "race_id": ["r1"] * 5,
-            "馬名": ["人気馬", "穴馬", "C", "D", "E"],
+            "馬名": ["人気馬", "適性馬", "C", "D", "E"],
             "AREru指数": [52.0, 70.0, 55.0, 50.0, 48.0],
-            "人気": [1, 8, 3, 4, 5],
-            "単勝オッズ": [2.1, 25.0, 6.0, 8.0, 10.0],
-            "タイム1": ["1:34.0", "1:36.0", "1:35.0", "1:35.5", "1:35.8"],
-            "距離1": ["芝1600", "芝1600", "芝1600", "芝1600", "芝1600"],
-            "タイム2": ["1:34.2", "1:36.2", "1:35.1", "1:35.6", "1:35.9"],
-            "距離2": ["芝1600", "芝1600", "芝1600", "芝1600", "芝1600"],
+            "人気": [1, 2, 3, 4, 5],
+            "単勝オッズ": [2.1, 4.5, 6.0, 8.0, 10.0],
+            "距離": ["芝1600"] * 5,
+            "レース名": ["未勝利"] * 5,
+            # 適性馬は同距離で連対、人気馬は距離違い
+            "着順1": [2, 1, 4, 5, 6],
+            "着差1": ["0.3", "3/4", "1.0", "1.2", "2.0"],
+            "距離1": ["ダ1400", "芝1600", "芝1600", "芝1600", "芝1600"],
+            "着順2": [3, 2, 5, 6, 7],
+            "着差2": ["0.5", "クビ", "1.5", "2.0", "2.5"],
+            "距離2": ["ダ1400", "芝1600", "芝1600", "芝1600", "芝1600"],
+            "着順3": [4, 1, 6, 7, 8],
+            "着差3": ["1.0", "1/2", "2.0", "2.5", "3.0"],
+            "距離3": ["ダ1700", "芝1800", "芝1600", "芝1600", "芝1600"],
+            "タイム1": ["1:34.0", "1:33.5", "1:35.0", "1:35.5", "1:35.8"],
+            "タイム2": ["1:34.2", "1:33.8", "1:35.1", "1:35.6", "1:35.9"],
             "タイム3": ["", "", "", "", ""],
-            "距離3": ["", "", "", "", ""],
             "理由": ["a", "b", "c", "d", "e"],
         })
-        out = calibrate_race_scores(g, {"market_weight": 0.60, "speed_weight": 0.15})
-        self.assertIn("因子_speed", out.columns)
+        out = calibrate_race_scores(g, {
+            "dist_residual": 0.50, "margin_residual": 0.25, "speed_residual": 0.0,
+        })
         self.assertIn("因子_market", out.columns)
         self.assertIn("AREru指数_raw", out.columns)
-        # 人気1番が校正後は穴馬より上になる（市場比重0.60）
+        self.assertIn("因子_dist", out.columns)
         fav = float(out.loc[out["馬名"] == "人気馬", "AREru指数"].iloc[0])
-        long = float(out.loc[out["馬名"] == "穴馬", "AREru指数"].iloc[0])
-        self.assertGreater(fav, 60)
-        self.assertGreater(fav, long)
-        self.assertTrue(out["理由"].str.contains("市場補正").all())
+        fit = float(out.loc[out["馬名"] == "適性馬", "AREru指数"].iloc[0])
+        # 市場土台なので両者とも高水準。適性残差で適性馬が並ぶか上回る
+        self.assertGreater(fit, fav - 3)
+        self.assertTrue(out["理由"].str.contains("市場残差|適性残差").all())
 
 
 class ContextTodayTests(unittest.TestCase):

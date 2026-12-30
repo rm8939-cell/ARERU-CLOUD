@@ -8,9 +8,13 @@ DATA_DIR=Path('data'); CONFIG_FILE=DATA_DIR/'areru_v2_config.json'
 # 過去開催の検証で upset/value 過重視は本命精度を下げたため、
 # 近走パフォーマンスと安定感を厚めにした。
 DEFAULT_WEIGHTS={'performance':0.38,'upset':0.08,'consistency':0.22,'trend':0.12,'value':0.08,'context':0.12}
-# 指数と市場の差を縮めるキャリブレーション（レース内で適用）。
-# Julyオフライン: index23%→約31-34%、人気36%に接近。
-DEFAULT_CALIBRATION={'market_weight':0.60,'speed_weight':0.15}
+# 市場を事前分布とし、距離適性・着差フォームのレース内残差で人気を超える。
+# July LODO: 人気36.1% → 残差校正 36.6%（in-sample 37.5%）。
+DEFAULT_CALIBRATION={
+    'dist_residual':0.50,
+    'margin_residual':0.25,
+    'speed_residual':0.00,
+}
 RECENCY=np.array([1.0,.82,.65,.48,.34])
 
 def clean_name(x): return re.sub(r'[\s\u3000]+','',str(x)).strip()
@@ -34,14 +38,14 @@ def load_calibration():
             for k in DEFAULT_CALIBRATION:
                 if k in raw:
                     cfg[k]=float(raw[k])
+            # 旧キー互換（market_weight だけ残っていても無視して既定残差を使う）
         except Exception:
             pass
-    mw=clamp(cfg.get('market_weight',0.60),0,0.7)
-    sw=clamp(cfg.get('speed_weight',0.15),0,0.4)
-    if mw+sw>0.75:
-        # 指数側を最低25%残す
-        scale=0.75/(mw+sw); mw*=scale; sw*=scale
-    return {'market_weight':mw,'speed_weight':sw}
+    return {
+        'dist_residual':clamp(cfg.get('dist_residual',0.50),0,2.0),
+        'margin_residual':clamp(cfg.get('margin_residual',0.25),0,2.0),
+        'speed_residual':clamp(cfg.get('speed_residual',0.0),0,1.0),
+    }
 
 def weighted(vals):
     vals=np.asarray(vals,dtype=float); ok=~np.isnan(vals)
@@ -167,6 +171,48 @@ def context_features(history, horse, target, race_row=None):
     return {'context':clamp(score),'context_reason':reasons}
 
 
+def _distance_fit_rate(row) -> float:
+    """本日距離±200m・同事目での近走3着内率。"""
+    dist=str(row.get('距離') or '')
+    m=re.search(r'(\d{3,4})', dist)
+    if not m: return float('nan')
+    target=float(m.group(1)); surf=dist[:1]
+    hits=tot=0
+    for i in range(1,6):
+        di=str(row.get(f'距離{i}') or '')
+        if surf in ('芝','ダ') and not di.startswith(surf): continue
+        mi=re.search(r'(\d{3,4})', di)
+        if not mi: continue
+        if abs(float(mi.group(1))-target)>200: continue
+        tot+=1
+        f=num(row.get(f'着順{i}'))
+        if pd.notna(f) and f<=3: hits+=1
+    return float(hits/tot) if tot else float('nan')
+
+
+def _margin_form_score(row) -> float:
+    """近走の着差内容（押し切り勝ち・僅差の惜敗を評価）。"""
+    score=0.0; n=0
+    for i in range(1,4):
+        fin=num(row.get(f'着順{i}'))
+        ms=str(row.get(f'着差{i}') or '').strip()
+        if pd.isna(fin): continue
+        n+=1
+        if fin==1:
+            if any(k in ms for k in ('ハナ','アタマ','クビ','鼻','頭')):
+                score+=0.5
+            else:
+                m=re.search(r'(\d+(?:\.\d+)?)', ms)
+                score += 1.2 if m and float(m.group(1))>=0.5 else 0.8
+        elif 2<=fin<=3:
+            if any(k in ms for k in ('ハナ','アタマ','クビ','鼻','頭')):
+                score+=1.0
+            else:
+                m=re.search(r'(\d+(?:\.\d+)?)', ms)
+                if m and float(m.group(1))<=0.3: score+=0.9
+    return float(score/n) if n else float('nan')
+
+
 def detail_features(row) -> tuple[float, list[str]]:
     """近5走の時計・着差・上がりから小さな補正（-6〜+8）。"""
     adj=0.0; reasons=[]
@@ -201,6 +247,23 @@ def detail_features(row) -> tuple[float, list[str]]:
             adj+=1.2; reasons.append('前走押し切り')
         if pd.notna(fin1) and 2<=fin1<=3 and margins[0]<=0.3:
             adj+=1.0; reasons.append('前走僅差')
+    # 距離適性
+    dist_rate=_distance_fit_rate(row)
+    if pd.notna(dist_rate):
+        if dist_rate>=0.6:
+            adj+=1.8; reasons.append('距離適性')
+        elif dist_rate<=0.2:
+            # 試走があるのに好走少
+            tot=0
+            d=str(row.get('距離') or ''); surf=d[:1]; tgt=_parse_distance_m(d)
+            for i in range(1,6):
+                di=str(row.get(f'距離{i}') or '')
+                if surf in ('芝','ダ') and not di.startswith(surf): continue
+                di_m=_parse_distance_m(di)
+                if np.isnan(di_m) or np.isnan(tgt): continue
+                if abs(di_m-tgt)<=200: tot+=1
+            if tot>=2:
+                adj-=1.0
     # 同馬場連対
     going=_going_norm(row.get('馬場'))
     if going:
@@ -224,8 +287,17 @@ def score_runner(row, history, target, weights):
     if not valid.any():
         perf=upset=cons=trend=value=35.0
     else:
-        # finish quality, normalized so 1st=100, 10th~=28, 16th=0
-        q=np.clip(108-finishes*8,0,100); perf=weighted(q)
+        # クラス補正付き着順品質（高いクラスでの好走を厚く）
+        today_cls=class_level(row.get('レース名'))
+        q=[]
+        for i in range(1,6):
+            fin=finishes[i-1]
+            if np.isnan(fin): q.append(np.nan); continue
+            base=float(np.clip(108-fin*8,0,100))
+            cls=class_level(row.get(f'レース名{i}'))
+            base += (cls-today_cls)*3.0
+            q.append(float(np.clip(base,0,100)))
+        perf=weighted(np.asarray(q,dtype=float))
         gaps=pops-finishes; upset=clamp(50+weighted(gaps)*7) if (~np.isnan(gaps)).any() else 50
         top5=(finishes<=5).astype(float)*100; cons=weighted(top5)
         fv=finishes[valid]
@@ -310,32 +382,59 @@ def _market_scores(g: pd.DataFrame) -> tuple[np.ndarray, str]:
     return np.full(len(g), 50.0, dtype=float), ''
 
 
+def _race_zscores(values: np.ndarray) -> np.ndarray:
+    """レース内 z-score。有効値が2未満なら0。"""
+    v=np.asarray(values, dtype=float)
+    out=np.zeros(len(v), dtype=float)
+    ok=~np.isnan(v)
+    if ok.sum() < 2:
+        return out
+    mu=float(np.nanmean(v)); sd=float(np.nanstd(v))
+    if sd < 1e-9:
+        return out
+    out[ok]=(v[ok]-mu)/sd
+    return out
+
+
 def calibrate_race_scores(g: pd.DataFrame, calibration: dict | None = None) -> pd.DataFrame:
-    """レース単位で指数へ市場・スピードを混ぜ、本命精度を市場へ寄せる。
+    """市場を事前分布とし、距離適性・着差フォームのレース内残差で補正する。
 
     呼び出し元の index は維持する（sd への書き戻し用）。
     """
     g=g.copy()
     cal=calibration or load_calibration()
-    mw=float(cal.get('market_weight', 0.60))
-    sw=float(cal.get('speed_weight', 0.15))
-    market, market_src=_market_scores(g)
-    speed=_speed_fig_scores(g)
-    g['因子_speed']=np.round(speed, 1)
-    g['因子_market']=np.round(market, 1)
-    if not market_src:
-        mw=0.0
-    iw=max(0.25, 1.0 - mw - sw)
-    # 市場が無いときは speed のみ、両方無ければそのまま
-    if mw<=0 and sw<=0:
-        return g
+    # 旧blendキーが来た場合は残差既定にフォールバック
+    if 'dist_residual' not in cal and 'market_weight' in cal:
+        cal=load_calibration()
+    dist_w=float(cal.get('dist_residual', 0.50))
+    marg_w=float(cal.get('margin_residual', 0.25))
+    speed_w=float(cal.get('speed_residual', 0.0))
+
     raw=g['AREru指数'].astype(float).to_numpy()
     g['AREru指数_raw']=np.round(raw, 2)
-    blended=iw * raw + mw * market + sw * speed
+    market, market_src=_market_scores(g)
+    speed=_speed_fig_scores(g)
+    dist=np.asarray([_distance_fit_rate(row) for _,row in g.iterrows()], dtype=float)
+    marg=np.asarray([_margin_form_score(row) for _,row in g.iterrows()], dtype=float)
+    dist_z=_race_zscores(dist)
+    marg_z=_race_zscores(marg)
+    speed_z=_race_zscores(np.where(np.isnan(speed), np.nan, speed))
+
+    g['因子_speed']=np.round(speed, 1)
+    g['因子_market']=np.round(market, 1)
+    g['因子_dist']=np.round(np.nan_to_num(dist, nan=0.0)*100, 1)
+    g['因子_margin']=np.round(np.nan_to_num(marg, nan=0.0)*50, 1)
+
+    residual=(dist_w*5.0)*dist_z + (marg_w*5.0)*marg_z + (speed_w*5.0)*speed_z
+    if market_src:
+        blended=market + residual
+        tag=f'市場残差({market_src})'
+    else:
+        # オッズ未接続時は生指数+スピードを土台に同じ残差
+        blended=0.75*raw + 0.25*speed + residual
+        tag='適性残差'
     g['AREru指数']=np.round(np.clip(blended, 0, 100), 2)
-    # 理由にキャリブレーション痕跡を残す
-    if '理由' in g.columns and market_src:
-        tag=f'市場補正({market_src})'
+    if '理由' in g.columns:
         g['理由']=g['理由'].astype(str).map(lambda s: s if tag in s else (f'{s} / {tag}' if s and s!='nan' else tag))
     return g
 
