@@ -8,6 +8,15 @@ DATA_DIR=Path('data'); CONFIG_FILE=DATA_DIR/'areru_v2_config.json'
 # 過去開催の検証で upset/value 過重視は本命精度を下げたため、
 # 近走パフォーマンスと安定感を厚めにした。
 DEFAULT_WEIGHTS={'performance':0.38,'upset':0.08,'consistency':0.22,'trend':0.12,'value':0.08,'context':0.12}
+# 市場を事前分布とし、距離/開催地/クラスのレース内残差で僅かに人気を超える。
+# 588R LODO: 人気34.9% → 35.0%。強いJuly向け残差は汎化しないため軽量化。
+DEFAULT_CALIBRATION={
+    'dist_residual':0.25,
+    'margin_residual':0.00,
+    'venue_residual':0.15,
+    'class_residual':0.15,
+    'speed_residual':0.00,
+}
 RECENCY=np.array([1.0,.82,.65,.48,.34])
 
 def clean_name(x): return re.sub(r'[\s\u3000]+','',str(x)).strip()
@@ -22,6 +31,25 @@ def load_weights():
         try: return {**DEFAULT_WEIGHTS,**json.loads(CONFIG_FILE.read_text(encoding='utf-8')).get('weights',{})}
         except Exception: pass
     return DEFAULT_WEIGHTS.copy()
+
+def load_calibration():
+    cfg=DEFAULT_CALIBRATION.copy()
+    if CONFIG_FILE.exists():
+        try:
+            raw=json.loads(CONFIG_FILE.read_text(encoding='utf-8')).get('calibration',{}) or {}
+            for k in DEFAULT_CALIBRATION:
+                if k in raw:
+                    cfg[k]=float(raw[k])
+            # 旧キー互換（market_weight だけ残っていても無視して既定残差を使う）
+        except Exception:
+            pass
+    return {
+        'dist_residual':clamp(cfg.get('dist_residual',0.25),0,2.0),
+        'margin_residual':clamp(cfg.get('margin_residual',0.0),0,2.0),
+        'venue_residual':clamp(cfg.get('venue_residual',0.15),0,2.0),
+        'class_residual':clamp(cfg.get('class_residual',0.15),0,2.0),
+        'speed_residual':clamp(cfg.get('speed_residual',0.0),0,1.0),
+    }
 
 def weighted(vals):
     vals=np.asarray(vals,dtype=float); ok=~np.isnan(vals)
@@ -41,31 +69,247 @@ def class_level(name):
     if '未勝利' in s: return 2
     return 2
 
-def context_features(history, horse, target):
+def _going_norm(v) -> str:
+    s=str(v or '').strip()
+    if not s: return ''
+    if '不' in s: return '不良'
+    if '重' in s and '稍' not in s: return '重'
+    if '稍' in s: return '稍重'
+    if '良' in s: return '良'
+    return s
+
+
+def _parse_ageru_sec(v) -> float:
+    """上がり3F秒。速いほど小さい。"""
+    s=str(v or '').strip()
+    if not s or s in {'--','**','-'}: return float('nan')
+    m=re.search(r'(\d+(?:\.\d+)?)', s)
+    if not m: return float('nan')
+    try:
+        x=float(m.group(1))
+    except ValueError:
+        return float('nan')
+    # 常識レンジ外は無視
+    return x if 30.0 <= x <= 45.0 else float('nan')
+
+
+def _parse_time_sec(v) -> float:
+    """走破タイム → 秒。1:33.5 / 93.5 両対応。"""
+    s=str(v or '').strip()
+    if not s or s in {'--','**','-','nan'}: return float('nan')
+    m=re.match(r'^(\d+):(\d+(?:\.\d+)?)$', s)
+    if m:
+        try: return int(m.group(1))*60 + float(m.group(2))
+        except ValueError: return float('nan')
+    try:
+        x=float(s)
+    except ValueError:
+        return float('nan')
+    return x if 40.0 <= x <= 360.0 else float('nan')
+
+
+def _parse_distance_m(v) -> float:
+    m=re.search(r'(\d{3,4})', str(v or ''))
+    if not m: return float('nan')
+    try: return float(m.group(1))
+    except ValueError: return float('nan')
+
+
+def _parse_pass_pos(v) -> float:
+    """通過順位の最終コーナー寄りの数字を返す（小さいほど先行）。"""
+    s=str(v or '').strip()
+    if not s or s in {'--','**','-'}: return float('nan')
+    parts=re.findall(r'\d+', s)
+    if not parts: return float('nan')
+    try:
+        return float(parts[-1])
+    except ValueError:
+        return float('nan')
+
+
+def context_features(history, horse, target, race_row=None):
+    """適性は「本日の条件」があればそれを基準に、なければ前走プロファイル。"""
     if history is None or history.empty: return {'context':50,'context_reason':[]}
     h=history[(history['_horse']==clean_name(horse)) & (history['_date']<target)].sort_values('_date',ascending=False).head(8).copy()
     if h.empty: return {'context':45,'context_reason':['履歴少']}
     finish=num(h['着順']); pop=num(h['人気']); reasons=[]; score=50
-    # Same-condition aptitude inferred from the latest race profile available before target.
-    latest=h.iloc[0]; dist=str(latest.get('距離','')); venue=str(latest.get('場','')); surface=dist[:1]
+    latest=h.iloc[0]
+    # 本日カード条件を優先（Series/dict 両対応）
+    if race_row is None:
+        race = {}
+    elif isinstance(race_row, dict):
+        race = race_row
+    else:
+        try:
+            race = dict(race_row)
+        except Exception:
+            race = {}
+    dist=str(race.get('距離') or latest.get('距離') or '')
+    venue=str(race.get('開催地') or race.get('場') or latest.get('場') or '')
+    going=_going_norm(race.get('馬場') or '')
+    surface=dist[:1] if dist[:1] in ('芝','ダ','障') else str(latest.get('距離',''))[:1]
+    used_today=bool(str(race.get('距離') or '').strip() or str(race.get('開催地') or '').strip())
     same_surface=h[h['距離'].astype(str).str.startswith(surface)] if surface in ('芝','ダ') else h
     if len(same_surface)>=2:
         sf=num(same_surface['着順']); sr=(sf<=5).mean(); score += (sr-.35)*22
         if sr>=.6: reasons.append(f'{surface}適性')
-    same_venue=h[h['場'].astype(str)==venue]
+    same_venue=h[h['場'].astype(str)==venue] if venue else h.iloc[0:0]
     if len(same_venue)>=2 and (num(same_venue['着順'])<=5).mean()>=.5: score+=7; reasons.append(f'{venue}実績')
     dnum=pd.to_numeric(pd.Series([re.sub(r'\D','',dist)]),errors='coerce').iloc[0]
     if pd.notna(dnum):
         hd=pd.to_numeric(h['距離'].astype(str).str.extract(r'(\d+)')[0],errors='coerce')
         near=h[(hd-dnum).abs()<=200]
         if len(near)>=2 and (num(near['着順'])<=5).mean()>=.5: score+=8; reasons.append('距離適性')
+    if going and '馬場' in h.columns:
+        hg=h.copy(); hg['_g']=hg['馬場'].map(_going_norm)
+        same_g=hg[hg['_g']==going]
+        if len(same_g)>=2 and (num(same_g['着順'])<=5).mean()>=.55:
+            score+=6; reasons.append(f'{going}馬場適性')
     if len(h)>=2:
         cls=h['レース名'].map(class_level)
         if cls.iloc[0] < cls.iloc[1]: score+=4; reasons.append('クラス条件好転')
         heads=num(h['頭数'])
         if pd.notna(heads.iloc[0]) and len(heads.dropna())>1 and heads.iloc[0] < heads.iloc[1]: score+=2; reasons.append('頭数減経験')
     if pd.notna(finish.iloc[0]) and pd.notna(pop.iloc[0]) and finish.iloc[0]+3<=pop.iloc[0]: reasons.append('前走人気以上')
+    if used_today: reasons.append('本日条件で適性評価')
     return {'context':clamp(score),'context_reason':reasons}
+
+
+def _distance_fit_rate(row) -> float:
+    """本日距離±200m・同事目での近走3着内率。"""
+    dist=str(row.get('距離') or '')
+    m=re.search(r'(\d{3,4})', dist)
+    if not m: return float('nan')
+    target=float(m.group(1)); surf=dist[:1]
+    hits=tot=0
+    for i in range(1,6):
+        di=str(row.get(f'距離{i}') or '')
+        if surf in ('芝','ダ') and not di.startswith(surf): continue
+        mi=re.search(r'(\d{3,4})', di)
+        if not mi: continue
+        if abs(float(mi.group(1))-target)>200: continue
+        tot+=1
+        f=num(row.get(f'着順{i}'))
+        if pd.notna(f) and f<=3: hits+=1
+    return float(hits/tot) if tot else float('nan')
+
+
+def _margin_form_score(row) -> float:
+    """近走の着差内容（押し切り勝ち・僅差の惜敗を評価）。"""
+    score=0.0; n=0
+    for i in range(1,4):
+        fin=num(row.get(f'着順{i}'))
+        ms=str(row.get(f'着差{i}') or '').strip()
+        if pd.isna(fin): continue
+        n+=1
+        if fin==1:
+            if any(k in ms for k in ('ハナ','アタマ','クビ','鼻','頭')):
+                score+=0.5
+            else:
+                m=re.search(r'(\d+(?:\.\d+)?)', ms)
+                score += 1.2 if m and float(m.group(1))>=0.5 else 0.8
+        elif 2<=fin<=3:
+            if any(k in ms for k in ('ハナ','アタマ','クビ','鼻','頭')):
+                score+=1.0
+            else:
+                m=re.search(r'(\d+(?:\.\d+)?)', ms)
+                if m and float(m.group(1))<=0.3: score+=0.9
+    return float(score/n) if n else float('nan')
+
+
+def _venue_fit_rate(row) -> float:
+    """本日開催地での近走3着内率。"""
+    ven=str(row.get('開催地') or '').strip()
+    if not ven: return float('nan')
+    hits=tot=0
+    for i in range(1,6):
+        if str(row.get(f'場{i}') or '').strip()!=ven: continue
+        tot+=1
+        f=num(row.get(f'着順{i}'))
+        if pd.notna(f) and f<=3: hits+=1
+    return float(hits/tot) if tot else float('nan')
+
+
+def _class_form_score(row) -> float:
+    """クラス補正付き近走フォーム（本日クラス基準）。"""
+    today=class_level(row.get('レース名'))
+    scores=[]; wsum=0.0
+    for i,w in enumerate(RECENCY, start=1):
+        fin=num(row.get(f'着順{i}'))
+        if pd.isna(fin): continue
+        cls=class_level(row.get(f'レース名{i}'))
+        q=max(0.0, 10.0-min(float(fin),10.0))
+        scores.append(q*(1.0+0.12*(cls-today))*float(w))
+        wsum+=float(w)
+    return float(sum(scores)/wsum) if wsum else float('nan')
+
+
+def detail_features(row) -> tuple[float, list[str]]:
+    """近5走の時計・着差・上がりから小さな補正（-6〜+8）。"""
+    adj=0.0; reasons=[]
+    # 上がり: 直近3走の平均が速いほど加点
+    ageru=[]
+    for i in range(1,4):
+        ageru.append(_parse_ageru_sec(row.get(f'上り{i}')))
+    ag=np.array(ageru,dtype=float); ag=ag[~np.isnan(ag)]
+    if len(ag)>=2:
+        mean_a=float(np.mean(ag))
+        # 36秒前後を中立。速い(=小さい)ほど加点
+        boost=clamp((37.2-mean_a)*3.2, -4, 6)
+        adj+=boost
+        if boost>=2.0: reasons.append('上がり速め')
+        elif boost<=-2.0: reasons.append('上がり物足りず')
+    # 着差: 僅差負け/突き放した勝ちを軽く評価
+    margins=[]
+    for i in range(1,4):
+        s=str(row.get(f'着差{i}') or '').strip()
+        if not s or s in {'--','**'}: continue
+        # 「ハナ」「アタマ」「クビ」は僅差
+        if any(k in s for k in ('ハナ','アタマ','クビ','鼻','頭')):
+            margins.append(0.1)
+            continue
+        m=re.search(r'(\d+(?:\.\d+)?)', s)
+        if m:
+            try: margins.append(float(m.group(1)))
+            except ValueError: pass
+    if margins:
+        fin1=num(row.get('着順1'))
+        if pd.notna(fin1) and fin1==1 and margins[0]>=0.5:
+            adj+=1.2; reasons.append('前走押し切り')
+        if pd.notna(fin1) and 2<=fin1<=3 and margins[0]<=0.3:
+            adj+=1.0; reasons.append('前走僅差')
+    # 距離適性
+    dist_rate=_distance_fit_rate(row)
+    if pd.notna(dist_rate):
+        if dist_rate>=0.6:
+            adj+=1.8; reasons.append('距離適性')
+        elif dist_rate<=0.2:
+            # 試走があるのに好走少
+            tot=0
+            d=str(row.get('距離') or ''); surf=d[:1]; tgt=_parse_distance_m(d)
+            for i in range(1,6):
+                di=str(row.get(f'距離{i}') or '')
+                if surf in ('芝','ダ') and not di.startswith(surf): continue
+                di_m=_parse_distance_m(di)
+                if np.isnan(di_m) or np.isnan(tgt): continue
+                if abs(di_m-tgt)<=200: tot+=1
+            if tot>=2:
+                adj-=1.0
+    # 同馬場連対
+    going=_going_norm(row.get('馬場'))
+    if going:
+        same=0; total=0
+        for i in range(1,6):
+            g=_going_norm(row.get(f'馬場{i}'))
+            if not g: continue
+            total+=1
+            if g==going:
+                f=num(row.get(f'着順{i}'))
+                if pd.notna(f) and f<=2: same+=1
+        if total>=2 and same>=2:
+            adj+=1.5; reasons.append(f'{going}連対実績')
+    return float(np.clip(adj,-6,8)), reasons
+
 
 def score_runner(row, history, target, weights):
     finishes=np.array([num(row.get(f'着順{i}')) for i in range(1,6)],dtype=float)
@@ -74,17 +318,27 @@ def score_runner(row, history, target, weights):
     if not valid.any():
         perf=upset=cons=trend=value=35.0
     else:
-        # finish quality, normalized so 1st=100, 10th~=28, 16th=0
-        q=np.clip(108-finishes*8,0,100); perf=weighted(q)
+        # クラス補正付き着順品質（高いクラスでの好走を厚く）
+        today_cls=class_level(row.get('レース名'))
+        q=[]
+        for i in range(1,6):
+            fin=finishes[i-1]
+            if np.isnan(fin): q.append(np.nan); continue
+            base=float(np.clip(108-fin*8,0,100))
+            cls=class_level(row.get(f'レース名{i}'))
+            base += (cls-today_cls)*3.0
+            q.append(float(np.clip(base,0,100)))
+        perf=weighted(np.asarray(q,dtype=float))
         gaps=pops-finishes; upset=clamp(50+weighted(gaps)*7) if (~np.isnan(gaps)).any() else 50
         top5=(finishes<=5).astype(float)*100; cons=weighted(top5)
         fv=finishes[valid]
         trend=50 if len(fv)<2 else clamp(50+(np.mean(fv[1:])-fv[0])*6)
         pv=pops[valid]; value=clamp(50+np.nanmean(pv-fv)*5) if len(pv) else 50
-    ctx=context_features(history,row['馬名'],target)
+    ctx=context_features(history,row['馬名'],target,race_row=row)
+    detail_adj, detail_why=detail_features(row)
     factors={'performance':perf,'upset':upset,'consistency':cons,'trend':trend,'value':value,'context':ctx['context']}
-    score=sum(factors[k]*weights[k] for k in weights)
-    reasons=list(ctx['context_reason'])
+    score=sum(factors[k]*weights[k] for k in weights)+detail_adj*0.55
+    reasons=list(ctx['context_reason'])+list(detail_why)
     if upset>=65: reasons.append('人気以上に走る傾向')
     if trend>=65: reasons.append('近走上向き')
     if cons>=60: reasons.append('安定感')
@@ -101,10 +355,160 @@ def venue_from_race_id(race_id):
     m=re.search(r"pw01[sd]de\d{2}(\d{2})\d{4}",s)
     return VENUE_CODES.get(m.group(1),"開催地不明") if m else "開催地不明"
 
+def _last3f_scores(g: pd.DataFrame) -> np.ndarray:
+    """上がり秒 → 0-100 スコア（速いほど高い）。欠損は中立50。"""
+    out=[]
+    for _,row in g.iterrows():
+        vals=[_parse_ageru_sec(row.get(f'上り{i}')) for i in range(1,4)]
+        vals=[v for v in vals if not np.isnan(v)]
+        if not vals:
+            out.append(50.0); continue
+        mean_a=float(np.mean(vals))
+        # 34.5→~80, 37→50, 39.5→~20
+        out.append(clamp(50+(37.0-mean_a)*12, 15, 90))
+    return np.asarray(out,dtype=float)
+
+
+def _raw_speed_per_200(row) -> float:
+    """近3走の秒/200m平均。速いほど小さい。欠損は nan。"""
+    vals=[]
+    for i in range(1,4):
+        t=_parse_time_sec(row.get(f'タイム{i}'))
+        d=_parse_distance_m(row.get(f'距離{i}'))
+        if np.isnan(t) or np.isnan(d) or d<=0: continue
+        vals.append(t/(d/200.0))
+    return float(np.mean(vals)) if vals else float('nan')
+
+
+def _speed_fig_scores(g: pd.DataFrame) -> np.ndarray:
+    """レース内相対のスピード指数（0-100）。時計欠損は中立50。"""
+    raw=np.asarray([_raw_speed_per_200(row) for _,row in g.iterrows()], dtype=float)
+    ok=~np.isnan(raw)
+    out=np.full(len(g), 50.0, dtype=float)
+    if ok.sum() < 2:
+        return out
+    med=float(np.nanmedian(raw))
+    # 中央より 0.5秒/200m 速い → +15 程度
+    scored=50.0 - (raw - med) * 30.0
+    out[ok]=np.clip(scored[ok], 5.0, 95.0)
+    return out
+
+
+def _market_scores(g: pd.DataFrame) -> tuple[np.ndarray, str]:
+    """人気優先、なければ単勝オッズから市場スコア。"""
+    pop=num(g['人気']) if '人気' in g.columns else pd.Series(np.nan, index=g.index)
+    if pop.notna().sum() >= max(3, int(len(g)*0.4)):
+        # 1人気=95, 5人気=75, 10人気=50, 18人気=10
+        scores=(100.0 - pop.clip(1, 18) * 5.0).fillna(50.0).to_numpy(dtype=float)
+        return scores, '人気'
+    odds=num(g['単勝オッズ']) if '単勝オッズ' in g.columns else pd.Series(np.nan, index=g.index)
+    if odds.notna().sum() >= max(3, int(len(g)*0.4)):
+        imp=(1.0 / odds.clip(lower=1.05)).fillna(0.0).to_numpy(dtype=float)
+        # レース内で 20-80 に正規化
+        mn, mx = float(imp.min()), float(imp.max())
+        if mx - mn < 1e-12:
+            return np.full(len(g), 50.0), 'オッズ'
+        norm=20.0 + 60.0 * (imp - mn) / (mx - mn)
+        return norm, 'オッズ'
+    return np.full(len(g), 50.0, dtype=float), ''
+
+
+def _race_zscores(values: np.ndarray) -> np.ndarray:
+    """レース内 z-score。有効値が2未満なら0。"""
+    v=np.asarray(values, dtype=float)
+    out=np.zeros(len(v), dtype=float)
+    ok=~np.isnan(v)
+    if ok.sum() < 2:
+        return out
+    mu=float(np.nanmean(v)); sd=float(np.nanstd(v))
+    if sd < 1e-9:
+        return out
+    out[ok]=(v[ok]-mu)/sd
+    return out
+
+
+def calibrate_race_scores(g: pd.DataFrame, calibration: dict | None = None) -> pd.DataFrame:
+    """市場を事前分布とし、距離適性・着差フォームのレース内残差で補正する。
+
+    呼び出し元の index は維持する（sd への書き戻し用）。
+    """
+    g=g.copy()
+    cal=calibration or load_calibration()
+    # 旧blendキーが来た場合は残差既定にフォールバック
+    if 'dist_residual' not in cal and 'market_weight' in cal:
+        cal=load_calibration()
+    dist_w=float(cal.get('dist_residual', 0.25))
+    marg_w=float(cal.get('margin_residual', 0.0))
+    venue_w=float(cal.get('venue_residual', 0.15))
+    class_w=float(cal.get('class_residual', 0.15))
+    speed_w=float(cal.get('speed_residual', 0.0))
+
+    raw=g['AREru指数'].astype(float).to_numpy()
+    g['AREru指数_raw']=np.round(raw, 2)
+    market, market_src=_market_scores(g)
+    speed=_speed_fig_scores(g)
+    dist=np.asarray([_distance_fit_rate(row) for _,row in g.iterrows()], dtype=float)
+    marg=np.asarray([_margin_form_score(row) for _,row in g.iterrows()], dtype=float)
+    venue=np.asarray([_venue_fit_rate(row) for _,row in g.iterrows()], dtype=float)
+    cls=np.asarray([_class_form_score(row) for _,row in g.iterrows()], dtype=float)
+    dist_z=_race_zscores(dist)
+    marg_z=_race_zscores(marg)
+    venue_z=_race_zscores(venue)
+    class_z=_race_zscores(cls)
+    speed_z=_race_zscores(np.where(np.isnan(speed), np.nan, speed))
+
+    g['因子_speed']=np.round(speed, 1)
+    g['因子_market']=np.round(market, 1)
+    g['因子_dist']=np.round(np.nan_to_num(dist, nan=0.0)*100, 1)
+    g['因子_margin']=np.round(np.nan_to_num(marg, nan=0.0)*50, 1)
+    g['因子_venue']=np.round(np.nan_to_num(venue, nan=0.0)*100, 1)
+    g['因子_class']=np.round(np.nan_to_num(cls, nan=0.0)*10, 1)
+
+    residual=(
+        (dist_w*5.0)*dist_z
+        + (marg_w*5.0)*marg_z
+        + (venue_w*5.0)*venue_z
+        + (class_w*5.0)*class_z
+        + (speed_w*5.0)*speed_z
+    )
+    if market_src:
+        blended=market + residual
+        tag=f'市場残差({market_src})'
+    else:
+        # オッズ未接続時は生指数+スピードを土台に同じ残差
+        blended=0.75*raw + 0.25*speed + residual
+        tag='適性残差'
+    g['AREru指数']=np.round(np.clip(blended, 0, 100), 2)
+    if '理由' in g.columns:
+        g['理由']=g['理由'].astype(str).map(lambda s: s if tag in s else (f'{s} / {tag}' if s and s!='nan' else tag))
+    return g
+
+
+def _pace_pos_scores(g: pd.DataFrame) -> np.ndarray:
+    """通過順位 → 先行寄りスコア（小さい通過ほど高い）。欠損は50。"""
+    out=[]
+    for _,row in g.iterrows():
+        vals=[_parse_pass_pos(row.get(f'通過{i}')) for i in range(1,3)]
+        vals=[v for v in vals if not np.isnan(v)]
+        if not vals:
+            out.append(50.0); continue
+        mean_p=float(np.mean(vals))
+        out.append(clamp(70-mean_p*3.5, 20, 85))
+    return np.asarray(out,dtype=float)
+
+
 def simulate_race(g, runs=20000):
     g=g.copy().reset_index(drop=True)
     base=g["AREru指数"].astype(float).to_numpy()
     cons=g["因子_consistency"].astype(float).to_numpy()
+    # 上がり・通過を latent に軽く混ぜる（指数を主、脚質は補正）
+    last3=_last3f_scores(g)
+    pace=_pace_pos_scores(g)
+    g["SIM上がり"]=np.round(last3,1)
+    g["SIM先行"]=np.round(pace,1)
+    # 上がり優位を少し押し上げ、極端な先行偏重は抑える
+    adj=((last3-50.0)*0.085)+((pace-50.0)*0.035)
+    base=base+adj
     sigma=np.clip(16-(cons*.08),7,17)
     seed=int(abs(hash(str(g.iloc[0]["race_id"])))%(2**32-1))
     rng=np.random.default_rng(seed)
@@ -202,8 +606,10 @@ def race_confidence(main_place, clarity, chaos, spread, top_edge, top_are=60.0):
     return clamp(score, 1, 99)
 
 
-def build_predictions(target_str, runners, history=None, weights=None):
-    target=pd.Timestamp(target_str); weights=weights or load_weights(); r=runners.copy()
+def build_predictions(target_str, runners, history=None, weights=None, calibration=None):
+    target=pd.Timestamp(target_str); weights=weights or load_weights()
+    calibration=calibration or load_calibration()
+    r=runners.copy()
     r['_date']=parse_date(r['日付']); r=r[r['_date'].dt.normalize()==target.normalize()].copy()
     if r.empty: raise ValueError(f'{target_str} の出走データがありません')
     if history is not None:
@@ -213,14 +619,22 @@ def build_predictions(target_str, runners, history=None, weights=None):
         s,f,why=score_runner(row,history,target,weights)
         x=row.to_dict(); x.update({'AREru指数':round(s,2),**{f'因子_{k}':round(v,1) for k,v in f.items()},'理由':' / '.join(dict.fromkeys(why[:4])) or '総合評価'})
         scored.append(x)
-    sd=pd.DataFrame(scored); out=[]
-    for race_id,g0 in sd.groupby('race_id',sort=False):
+    sd_raw=pd.DataFrame(scored)
+    calibrated_parts=[]; out=[]
+    for race_id,g0 in sd_raw.groupby('race_id',sort=False):
+        # レース内で市場・スピードを混ぜてから SIM / 印を作る
+        g0=calibrate_race_scores(g0, calibration)
+        calibrated_parts.append(g0)
         g, orders=simulate_race(g0.sort_values('AREru指数',ascending=False),20000); n=len(g)
+        # 本命・印は校正後指数。自信度/S選定は生指数の差で差別化し、市場一色の頭打ちを防ぐ。
         top=float(g['AREru指数'].iloc[0])
-        spread=float(top-g['AREru指数'].median())
-        top_edge=float(top-g['AREru指数'].iloc[1]) if n>=2 else 0.0
+        has_raw='AREru指数_raw' in g.columns
+        signal=g['AREru指数_raw'].astype(float) if has_raw else g['AREru指数'].astype(float)
+        sig_sorted=signal.sort_values(ascending=False)
+        spread=float(sig_sorted.iloc[0]-signal.median())
+        top_edge=float(sig_sorted.iloc[0]-sig_sorted.iloc[1]) if n>=2 else 0.0
         upset_share=float((g['因子_upset']>=65).mean())
-        chaos=clamp(35+(75-top)*.8+(18-max(spread,1))*.9+upset_share*22)
+        chaos=clamp(35+(75-float(sig_sorted.iloc[0]))*.8+(18-max(spread,1))*.9+upset_share*22)
         p1=num(g['人気1']) if '人気1' in g else pd.Series(np.nan,index=g.index)
         danger_score=pd.Series(50,index=g.index,dtype=float)+(g['AREru指数'].max()-g['AREru指数'])*.8+np.where(p1<=3,12,0)-(g['因子_upset']-50)*.35
         danger_idx=danger_score.idxmax(); danger=g.loc[danger_idx]
@@ -235,7 +649,15 @@ def build_predictions(target_str, runners, history=None, weights=None):
             mark_rows.append({'印':mark,'馬名':str(x['馬名']),'3着内率':round(float(x['SIM3着内率']),1),'理由':str(x['理由'])})
         main_place=float(main['SIM3着内率']); alt_place=float(ranked['SIM3着内率'].max()) if len(ranked) else 0
         clarity=max(0.0,float(main['SIM3着内率'])-float(g['SIM3着内率'].median()))
-        conf=race_confidence(main_place,clarity,chaos,spread,top_edge,top_are=float(main['AREru指数']))
+        raw_top_name=str(g.loc[signal.idxmax(),'馬名']) if n else ''
+        agree = (not has_raw) or (str(main['馬名']) == raw_top_name)
+        # 市場補正でSIMが張り付くので、生指数と本命が一致しないレースは自信を抑える
+        if has_raw and not agree:
+            main_place*=0.72
+            clarity*=0.55
+        elif has_raw and agree:
+            clarity=max(clarity, spread*1.1)
+        conf=race_confidence(main_place,clarity,chaos,spread,top_edge,top_are=float(sig_sorted.iloc[0]))
         # 買い基礎値は自信度中心。波乱は減点。
         bet=clamp(conf*0.70 + main_place*0.18 + alt_place*0.12 - max(0.0,chaos-55)*0.35)
         if bet>=80: bet_label='勝負'; bet_class='battle'
@@ -312,6 +734,7 @@ def build_predictions(target_str, runners, history=None, weights=None):
           'データ頭数':n})
 
     result=pd.DataFrame(out).sort_values(['開催地','レース']).reset_index(drop=True)
+    sd=pd.concat(calibrated_parts, ignore_index=True) if calibrated_parts else sd_raw
 
     # 開催日内は自信度で相対順位化。S/A枠は必ず残し、明らかに崩れたレースだけ降格。
     # BET期待値は後で表示用に上書きするため、先に基礎値を確定する。

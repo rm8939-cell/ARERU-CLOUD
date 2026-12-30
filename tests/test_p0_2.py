@@ -41,8 +41,13 @@ class PastFiveTests(unittest.TestCase):
         client = NetkeibaClient(sleep=0)
         hist = [
             {"日付": "2026-07-19", "着順": "1", "人気": "1"},
-            {"日付": "2026-07-12", "着順": "2", "人気": "3"},
-            {"日付": "2026-07-05", "着順": "4", "人気": "5"},
+            {
+                "日付": "2026-07-12", "着順": "2", "人気": "3",
+                "場": "函館", "タイム": "1:09.8", "着差": "クビ", "馬場": "良",
+                "上り": "34.8", "通過": "5-4", "ペース": "35.0-36.1", "距離": "芝1200",
+                "レース名": "未勝利",
+            },
+            {"日付": "2026-07-05", "着順": "4", "人気": "5", "上り": "35.5", "馬場": "稍重"},
             {"年月日": "2026年6月28日", "着順": "3", "人気": "2"},
             {"日付": "2026-06-21", "着順": "6", "人気": "8"},
             {"日付": "2026-06-14", "着順": "1", "人気": "4"},
@@ -56,6 +61,14 @@ class PastFiveTests(unittest.TestCase):
         self.assertEqual(out["着順4"], "6")
         self.assertEqual(out["着順5"], "1")
         self.assertEqual(out["人気5"], "4")
+        # 詳細列も残る
+        self.assertEqual(out["場1"], "函館")
+        self.assertEqual(out["タイム1"], "1:09.8")
+        self.assertEqual(out["上り1"], "34.8")
+        self.assertEqual(out["通過1"], "5-4")
+        self.assertEqual(out["馬場2"], "稍重")
+        self.assertEqual(out["上り2"], "35.5")
+        self.assertEqual(out["上り5"], "")
 
 
 class RefreshHelpersTests(unittest.TestCase):

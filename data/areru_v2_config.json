@@ -1,5 +1,5 @@
 {
-  "version": "2.1",
+  "version": "2.4",
   "weights": {
     "performance": 0.38,
     "upset": 0.08,
@@ -8,6 +8,13 @@
     "value": 0.08,
     "context": 0.12
   },
-  "status": "p0_predict_improve",
-  "note": "upset/value過重視を抑え、performance/consistency中心。レース選定は自信度ベース。実着順は評価専用。"
+  "calibration": {
+    "dist_residual": 0.25,
+    "margin_residual": 0.0,
+    "venue_residual": 0.15,
+    "class_residual": 0.15,
+    "speed_residual": 0.0
+  },
+  "status": "p0_beat_market_v2",
+  "note": "市場事前分布 + 軽い距離/開催地/クラス残差。588R (Jul+Nov-Dec) LODOで35.0% vs 人気34.9%。July偏重の強い残差は捨てた。"
 }
