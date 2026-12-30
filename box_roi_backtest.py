@@ -8,8 +8,10 @@
 払戻は netkeiba 結果ページから取得し data/payouts.csv にキャッシュする。
 
 最良エッジ（588R）:
-  ワイドBOX3 × S/A × 指数GAP>=6 → 回収 ~111%（LODO min>=100%）
-  ポートフォリオ: 上記 else 馬連買い×GAP>=7 → n=95 / 回収 ~110%
+  ワイドBOX3 × S/A × GAP>=6 × 1人気オッズ<2.5 × raw一致
+    → n=45 / 回収~130% / bootstrap5%~100%
+  馬連は S/A×GAP6 の外のみ（フォールバックしない）
+    → ポートフォリオ n=77 / 回収~120%
 """
 from __future__ import annotations
 
