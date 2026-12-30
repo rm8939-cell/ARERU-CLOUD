@@ -1,7 +1,5 @@
-﻿strategy,n,roi,boot_p05,note
-三連複BOX5×買い候補,108,195.8,31.6,REJECT: single 165k payout; w/o max=42.7%; Jul15-18=33%
-単勝×A/B,231,100.4,63.9,REJECT: fragile; w/o max=82%; periods mixed
-ワイドBOX3 指数,397,61.1,49.9,REJECT: worse than 人気 79.8%
-ワイドBOX3 人気,397,79.8,73.4,best wide but <100%
-馬連BOX3 指数,397,72.7,52.4,REJECT
-結論,397,,,JRA fav×raw ワイドBOXは地方に転用不可。BOX推奨は見送り。
+﻿name,n,hit,roi,max_payout,roi_wo_max,boot_p05,boot_mean,verdict,note
+ワイド4 A/B×gap>=6×fav>=2.8,150.0,50.0,119.6,13520.0,105.2,81.0,119.7,NEAR_MISS,
+馬連4 A/B×gap>=6,378.0,29.9,101.1,,,64.0,101.1,UNSTABLE,
+三連複5 買い候補,114.0,33.3,184.7,165380.0,39.9,28.9,,OUTLIER,
+結論,,,,,,,,NO_ROBUST_EDGE,finish-corrected ~3k races; no strategy with boot_p05>=100

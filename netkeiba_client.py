@@ -291,10 +291,63 @@ class NetkeibaClient:
 
     def fetch_payouts(self, race_id: str, source: str | None = None) -> list[dict[str, Any]]:
         """結果ページから券種別払戻を取得（JRA/NAR自動切替）。"""
+        detail = self.fetch_result_detail(race_id, source=source)
+        return detail.get("payouts") or []
+
+    def fetch_result_detail(self, race_id: str, source: str | None = None) -> dict[str, Any]:
+        """着順・人気・払戻を結果ページから一括取得（JRA/NAR）。"""
         src = source or infer_source(race_id)
         url = f"{base_url(src)}/race/result.html?race_id={race_id}"
         soup = self._soup(url)
-        return _parse_payout_tables(soup)
+        horses: list[dict[str, str]] = []
+        rows = [
+            tr for tr in soup.select("table.RaceTable01 tr")
+            if tr.select_one("td.Result_Num")
+        ]
+        if not rows:
+            rows = soup.select("table.RaceTable01 tr.HorseList") or soup.select("tr.HorseList")
+        for tr in rows:
+            tds = tr.find_all("td")
+            if len(tds) < 4:
+                continue
+            finish_td = tr.select_one("td.Result_Num")
+            finish = finish_td.get_text(strip=True) if finish_td else tds[0].get_text(strip=True)
+            a = tr.select_one("a[href*='/horse/']")
+            name = a.get_text(strip=True) if a else ""
+            if not name:
+                hi = tr.select_one("td.Horse_Info")
+                name = hi.get_text(strip=True) if hi else ""
+            if not name:
+                continue
+            ban = ""
+            for td in tr.select("td.Num"):
+                cls = " ".join(td.get("class") or [])
+                if re.search(r"Waku\d", cls):
+                    continue
+                ban = td.get_text(strip=True)
+                break
+            if not str(ban).isdigit() and len(tds) > 2:
+                ban = tds[2].get_text(strip=True)
+            odds_cells = [
+                td.get_text(strip=True)
+                for td in tds
+                if "Odds" in " ".join(td.get("class") or [])
+            ]
+            ninki = odds_cells[0] if odds_cells else ""
+            if not str(finish).isdigit() or not str(ban).isdigit():
+                continue
+            horses.append({
+                "馬名": name,
+                "馬番": str(int(ban)),
+                "着順": str(int(finish)),
+                "人気": ninki,
+            })
+        return {
+            "race_id": str(race_id),
+            "source": src,
+            "horses": horses,
+            "payouts": _parse_payout_tables(soup),
+        }
 
     def fetch_result(self, race_id: str) -> dict[str, Any]:
         url = f"{BASE}/race/result.html?race_id={race_id}"

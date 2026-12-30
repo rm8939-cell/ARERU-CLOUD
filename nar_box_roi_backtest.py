@@ -121,6 +121,66 @@ def _print_row(label: str, r: dict) -> None:
     )
 
 
+def _parse_combo_umabans(combo: object) -> list[int]:
+    parts = str(combo).replace("–", "-").replace("—", "-").split("-")
+    out: list[int] = []
+    for p in parts:
+        p = p.strip()
+        if p.isdigit():
+            out.append(int(p))
+    return out
+
+
+def overlay_finishes_from_payouts(scores: pd.DataFrame, payouts: pd.DataFrame) -> pd.DataFrame:
+    """偽の実着順を払戻から復元。馬連=1-2着、三連複の残り1頭=3着。"""
+    umaren: dict[str, list[int]] = {}
+    for _, row in payouts[payouts["bet_type"].astype(str) == "馬連"].iterrows():
+        bans = _parse_combo_umabans(row.get("combination"))
+        if len(bans) == 2:
+            umaren[str(row["race_id"])] = bans
+
+    san: dict[str, list[int]] = {}
+    for _, row in payouts[payouts["bet_type"].astype(str) == "三連複"].iterrows():
+        bans = _parse_combo_umabans(row.get("combination"))
+        if len(bans) == 3:
+            san[str(row["race_id"])] = bans
+
+    rids = set(umaren) | set(san)
+    if not rids:
+        return scores
+
+    out = scores.copy()
+    out["着順"] = pd.to_numeric(out["着順"], errors="coerce")
+    fixed = 0
+    for rid in rids:
+        mask = out["race_id"].astype(str) == rid
+        if not mask.any():
+            continue
+        place: dict[int, int] = {}
+        top2 = umaren.get(rid)
+        top3 = san.get(rid)
+        if top2:
+            place[top2[0]] = 1
+            place[top2[1]] = 2
+            if top3:
+                rest = [b for b in top3 if b not in place]
+                if len(rest) == 1:
+                    place[rest[0]] = 3
+        elif top3:
+            for i, b in enumerate(top3):
+                place[b] = i + 1
+        if not place:
+            continue
+        for i in out.index[mask]:
+            ban = out.at[i, "馬番"]
+            if pd.isna(ban):
+                continue
+            out.at[i, "着順"] = place.get(int(ban), 99)
+        fixed += 1
+    print(f"overlay finishes from payouts: {fixed} races")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fetch-payouts", action="store_true")
@@ -142,13 +202,16 @@ def main():
     else:
         payouts = pd.read_csv(PAYOUTS, encoding="utf-8-sig")
         payouts["race_id"] = payouts["race_id"].astype(str)
-        # still fill missing for finished races
-        payouts = ensure_payouts(finished, force=False)
+        print(f"payouts races={payouts['race_id'].nunique()} (no auto-fetch; pass --fetch-payouts)")
 
-    # restrict scores to races that have payouts
+    # restrict scores to races that have payouts + 三連複で着順を矯正
     have = set(payouts["race_id"].unique())
     scores = scores[scores["race_id"].isin(have)].copy()
-    print(f"eval races with payouts={scores['race_id'].nunique()}")
+    scores = overlay_finishes_from_payouts(scores, payouts)
+    # 評価は三連複があるレースに限定（着順の真値が取れる）
+    have_san = set(payouts[payouts["bet_type"].astype(str) == "三連複"]["race_id"].astype(str))
+    scores = scores[scores["race_id"].isin(have_san)].copy()
+    print(f"eval races with 三連複 payouts={scores['race_id'].nunique()}")
 
     meta: dict[str, dict] = {}
     if not preds.empty:
