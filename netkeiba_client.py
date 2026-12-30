@@ -13,6 +13,7 @@ import requests
 from bs4 import BeautifulSoup
 
 BASE = "https://race.netkeiba.com"
+NAR_BASE = "https://nar.netkeiba.com"
 DB = "https://db.netkeiba.com"
 CACHE = Path("data/cache/horse_results")
 CACHE.mkdir(parents=True, exist_ok=True)
@@ -25,10 +26,27 @@ HEADERS = {
     "Accept-Language": "ja,en;q=0.9",
 }
 
-VENUE_CODES = {
+JRA_VENUE_CODES = {
     "01": "札幌", "02": "函館", "03": "福島", "04": "新潟", "05": "東京",
     "06": "中山", "07": "中京", "08": "京都", "09": "阪神", "10": "小倉",
 }
+NAR_VENUE_CODES = {
+    "30": "門別", "35": "盛岡", "36": "水沢", "42": "浦和", "43": "船橋",
+    "44": "大井", "45": "川崎", "46": "金沢", "47": "笠松", "48": "名古屋",
+    "50": "園田", "51": "姫路", "54": "高知", "55": "佐賀", "65": "帯広",
+}
+VENUE_CODES = {**JRA_VENUE_CODES, **NAR_VENUE_CODES}
+
+
+def infer_source(race_id: str) -> str:
+    rid = str(race_id or "")
+    if len(rid) >= 6 and rid[4:6] in NAR_VENUE_CODES:
+        return "nar"
+    return "jra"
+
+
+def base_url(source: str = "jra") -> str:
+    return NAR_BASE if source == "nar" else BASE
 
 # 戦績ページ見出し → 追加取得キー（無い列は取らない）
 HISTORY_EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
@@ -271,9 +289,10 @@ class NetkeibaClient:
                 out[name] = finish
         return out
 
-    def fetch_payouts(self, race_id: str) -> list[dict[str, Any]]:
-        """結果ページから券種別払戻を取得。"""
-        url = f"{BASE}/race/result.html?race_id={race_id}"
+    def fetch_payouts(self, race_id: str, source: str | None = None) -> list[dict[str, Any]]:
+        """結果ページから券種別払戻を取得（JRA/NAR自動切替）。"""
+        src = source or infer_source(race_id)
+        url = f"{base_url(src)}/race/result.html?race_id={race_id}"
         soup = self._soup(url)
         return _parse_payout_tables(soup)
 
