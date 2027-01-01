@@ -1,0 +1,10 @@
+{
+  "date": "2027-01-02",
+  "sealed_at": "2027-01-02T06:52:35+09:00",
+  "deadline_hour": 8,
+  "sources": [
+    "nar"
+  ],
+  "mode": "morning",
+  "note": "gha_morning"
+}
