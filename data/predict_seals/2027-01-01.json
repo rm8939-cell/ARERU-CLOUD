@@ -1,0 +1,10 @@
+{
+  "date": "2027-01-01",
+  "sealed_at": "2027-01-01T13:52:03+09:00",
+  "deadline_hour": 8,
+  "sources": [
+    "nar"
+  ],
+  "mode": "morning",
+  "note": "agent_morning_catchup"
+}
