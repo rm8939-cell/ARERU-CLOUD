@@ -1,10 +1,11 @@
 {
   "date": "2027-01-03",
-  "sealed_at": "2027-01-02T11:07:56+09:00",
+  "sealed_at": "2027-01-03T01:22:41+09:00",
   "deadline_hour": 8,
   "sources": [
+    "jra",
     "nar"
   ],
-  "mode": "morning",
-  "note": "gha_next_day"
+  "mode": "odds",
+  "note": "gha_odds"
 }
